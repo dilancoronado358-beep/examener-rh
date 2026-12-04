@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Camera,
+  CameraOff,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
+  Eye,
   Flag,
   Info,
   Loader2,
@@ -18,6 +21,14 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { BRANDING } from '../../config/branding';
+import {
+  analyzeVideoFrame,
+  captureCompactSnapshot,
+  initVisionAI,
+  type CameraAnalysisFrame,
+  type ExamProctoringSummary,
+  type ProctoringSnapshot,
+} from '../../lib/cameraProctor';
 import { buildDiagnosticReport, evaluateExamAttempt } from '../../lib/scoring';
 import { candidateSaveProgress, candidateSubmitExam } from '../../lib/supabase';
 import type {
@@ -45,8 +56,9 @@ const LIKERT_SCALE = [
   { value: 5, label: 'Totalmente de acuerdo', short: '5' },
 ];
 
-const MAX_ALLOWED_LEAVES = 2; // 1ra salida = alerta última oportunidad; 2da salida = cierre y envío automático
-const VIOLATION_COOLDOWN_MS = 2500; // Evita doble conteo simultáneo de blur + visibilitychange
+const MAX_ALLOWED_STRIKES = 2; // 1.ª falta = alerta última oportunidad; 2.ª falta = cierre automático
+const VIOLATION_COOLDOWN_MS = 2500;
+const MAX_SNAPSHOTS_PER_EXAM = 6;
 
 export const ExamRunner: React.FC<ExamRunnerProps> = ({
   session,
@@ -84,9 +96,28 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   const [tabSwitches, setTabSwitches] = useState(existingAttempt?.tab_switches || 0);
   const [copyAttempts, setCopyAttempts] = useState(existingAttempt?.copy_attempts || 0);
 
+  // Camera Proctoring State
+  const [cameraState, setCameraState] = useState<'idle' | 'requesting' | 'active' | 'denied' | 'unsupported'>('idle');
+  const [visionReady, setVisionReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraLockActive, setCameraLockActive] = useState(false);
+  const [cameraReconnectCountdown, setCameraReconnectCountdown] = useState(20);
+  const [liveFrame, setLiveFrame] = useState<CameraAnalysisFrame>({
+    status: 'camera_off',
+    aiActive: false,
+    faceCount: 0,
+    phoneDetected: false,
+    phoneConfidence: 0,
+    brightness: 0,
+    message: 'Requisito obligatorio: activa tu cámara frontal para poder rendir el examen.',
+  });
+  const [focusPct, setFocusPct] = useState<number>(100);
+  const [focusAlertBanner, setFocusAlertBanner] = useState<string | null>(null);
+
   // Strict Anti-Cheat Modals & Feedback
-  const [showStrikeWarningModal, setShowStrikeWarningModal] = useState(false);
+  const [strikeModalReason, setStrikeModalReason] = useState<string | null>(null);
   const [terminatedByProctor, setTerminatedByProctor] = useState(false);
+  const [terminatedReasonText, setTerminatedReasonText] = useState<string>('');
   const [terminatedSessionCache, setTerminatedSessionCache] = useState<CandidateSession | null>(null);
   const [copyBlockedNotice, setCopyBlockedNotice] = useState<string | null>(null);
   const [mobileMapOpen, setMobileMapOpen] = useState(false);
@@ -102,6 +133,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   const isTimeWarning = remainingSeconds <= 180 && remainingSeconds > 60;
   const isTimeCritical = remainingSeconds <= 60;
 
+  // Refs for timers, camera stream, and proctoring telemetry
   const answersRef = useRef(answers);
   const elapsedRef = useRef(elapsedSeconds);
   const tabSwitchesRef = useRef(tabSwitches);
@@ -110,10 +142,176 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   const lastViolationAtRef = useRef(0);
   const examStartedAtRef = useRef(0);
 
+  const streamRef = useRef<MediaStream | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const totalChecksRef = useRef(0);
+  const focusedChecksRef = useRef(0);
+  const consecutiveBadFramesRef = useRef(0);
+  const consecutivePhoneFramesRef = useRef(0);
+  const faceAbsentEventsRef = useRef(0);
+  const phoneDetectedEventsRef = useRef(0);
+  const multipleFacesEventsRef = useRef(0);
+  const cameraBlockedEventsRef = useRef(0);
+  const snapshotsRef = useRef<ProctoringSnapshot[]>([]);
+  const lastPeriodicSnapAtRef = useRef(0);
+  const lastHighlightBoxRef = useRef<CameraAnalysisFrame['highlightBox']>(undefined);
+
   answersRef.current = answers;
   elapsedRef.current = elapsedSeconds;
   tabSwitchesRef.current = tabSwitches;
   copyAttemptsRef.current = copyAttempts;
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  // Preload real Vision AI models (BlazeFace + EfficientDet Cell Phone Detector) immediately
+  useEffect(() => {
+    let active = true;
+    initVisionAI().then((st) => {
+      if (active) setVisionReady(st.ready);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Ensure camera always turns off on unmount
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, [stopCameraStream]);
+
+  const hasLiveCameraTrack = useCallback((): boolean => {
+    const stream = streamRef.current;
+    if (!stream || !stream.active) return false;
+    const track = stream.getVideoTracks()[0];
+    return Boolean(track && track.readyState === 'live' && track.enabled && !track.muted);
+  }, []);
+
+  // Detect pre-existing browser camera permission state on mount & live revocation
+  useEffect(() => {
+    let permStatus: PermissionStatus | null = null;
+    const checkPermission = async () => {
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          permStatus = await navigator.permissions.query({
+            name: 'camera' as PermissionName,
+          });
+          if (permStatus.state === 'denied') {
+            setCameraState('denied');
+            setCameraError(
+              'El permiso de cámara está bloqueado en tu navegador. No podrás iniciar ni rendir el examen hasta permitir el acceso a la cámara.'
+            );
+          }
+          permStatus.onchange = () => {
+            if (permStatus && permStatus.state === 'denied') {
+              stopCameraStream();
+              setCameraState('denied');
+              setCameraError(
+                'Se revocó el permiso de cámara. No puedes continuar el examen sin la cámara activa.'
+              );
+            }
+          };
+        }
+      } catch {
+        // Safari/Firefox may not support permissions.query('camera')
+      }
+    };
+    checkPermission();
+    return () => {
+      if (permStatus) permStatus.onchange = null;
+    };
+  }, [stopCameraStream]);
+
+  // Attach active MediaStream whenever the <video> node mounts/changes (instructions vs active exam)
+  useEffect(() => {
+    if (cameraState === 'active' && streamRef.current && videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraState, showInstructions, terminatedByProctor, cameraLockActive]);
+
+  const recordSnapshot = useCallback(
+    (
+      reason: ProctoringSnapshot['reason'],
+      note?: string,
+      highlightBox?: CameraAnalysisFrame['highlightBox']
+    ) => {
+      if (snapshotsRef.current.length >= MAX_SNAPSHOTS_PER_EXAM) return;
+      if (!videoRef.current) return;
+      const snap = captureCompactSnapshot(
+        videoRef.current,
+        reason,
+        note,
+        highlightBox ?? lastHighlightBoxRef.current
+      );
+      if (snap) {
+        snapshotsRef.current = [...snapshotsRef.current, snap];
+      }
+    },
+    []
+  );
+
+  const requestCameraAccess = async () => {
+    setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraState('unsupported');
+      setCameraError(
+        'Tu navegador no permite acceso a la cámara (recuerda abrir la evaluación en HTTPS o localhost con Chrome/Safari actualizado).'
+      );
+      return;
+    }
+
+    setCameraState('requesting');
+    try {
+      stopCameraStream();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+
+      streamRef.current = stream;
+      setCameraState('active');
+      setCameraLockActive(false);
+      setCameraReconnectCountdown(20);
+
+      // Attach immediately if video node already mounted
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      setCameraState('denied');
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError(
+          'Permiso de cámara denegado. Es obligatorio otorgar acceso a la cámara para poder rendir el examen. Habilítalo desde el ícono de candado/cámara en tu navegador y vuelve a intentar.'
+        );
+      } else if (name === 'NotFoundError') {
+        setCameraError(
+          'No se detectó ninguna cámara disponible en este dispositivo. Debes utilizar un equipo o celular con cámara funcional para rendir el examen.'
+        );
+      } else {
+        setCameraError('No se pudo encender la cámara. Cierra otras aplicaciones que la estén usando e inténtalo de nuevo.');
+      }
+    }
+  };
 
   const isQuestionAnswered = useCallback((q: Question, ans?: ExamAnswerInput): boolean => {
     if (!ans) return false;
@@ -152,7 +350,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
         );
       } catch {
-        // Silent retry on next save
+        // Silent retry
       } finally {
         setSaving(false);
       }
@@ -161,7 +359,11 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   );
 
   const handleFinalSubmit = useCallback(
-    async (options?: { forcedByProctor?: boolean; overrideTabSwitches?: number }) => {
+    async (options?: {
+      forcedByProctor?: boolean;
+      forcedReason?: string;
+      overrideTabSwitches?: number;
+    }) => {
       if (submittedOnceRef.current) return;
       submittedOnceRef.current = true;
       setSubmitting(true);
@@ -169,21 +371,51 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
       const finalTabSwitches = options?.overrideTabSwitches ?? tabSwitchesRef.current;
       const forced = Boolean(options?.forcedByProctor);
+      const forcedReason =
+        options?.forcedReason ||
+        'Abandono reiterado de la pantalla de examen (posible consulta externa o uso de IA).';
+
+      // Capture last evidence frame before turning off webcam
+      if (forced) {
+        recordSnapshot('alerta_salida', forcedReason);
+      }
+      stopCameraStream();
 
       try {
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
       } catch {
-        // Ignore fullscreen exit errors
+        // Ignore
       }
 
       try {
         const answerList = Object.values(answersRef.current);
         const scored = evaluateExamAttempt(exam, answerList);
 
+        const totalChecks = totalChecksRef.current;
+        const focusedChecks = focusedChecksRef.current;
+        const computedFocusPct =
+          totalChecks > 0 ? Math.round((focusedChecks / totalChecks) * 100) : 100;
+
+        const proctoringSummary: ExamProctoringSummary = {
+          camera_enabled: true,
+          ai_vision_active: visionReady,
+          focus_percentage: computedFocusPct,
+          total_checks: totalChecks,
+          focused_checks: focusedChecks,
+          face_absent_events: faceAbsentEventsRef.current,
+          phone_detected_events: phoneDetectedEventsRef.current,
+          multiple_faces_events: multipleFacesEventsRef.current,
+          camera_blocked_events: cameraBlockedEventsRef.current,
+          terminated_reason: forced ? forcedReason : null,
+          snapshots: snapshotsRef.current,
+        };
+
+        scored.interpretation.proctoring = proctoringSummary;
+
         if (forced) {
-          const proctorFlag = `Examen "${exam.short_title}" finalizado automáticamente tras detectar 2 salidas de ventana/pestaña (posible consulta externa o uso de IA).`;
+          const proctorFlag = `Examen "${exam.short_title}" finalizado automáticamente: ${forcedReason}`;
           scored.interpretation.red_flags = [
             proctorFlag,
             ...(scored.interpretation.red_flags || []),
@@ -192,7 +424,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             proctorFlag,
             ...(scored.interpretation.risks || []),
           ];
-          scored.interpretation.summary = `[CIERRE AUTOMÁTICO POR SALIDA REITERADA] ${scored.interpretation.summary}`;
+          scored.interpretation.summary = `[CIERRE AUTOMÁTICO DE SUPERVISIÓN] ${scored.interpretation.summary}`;
         }
 
         const syntheticAttempt: ExamAttempt = {
@@ -247,8 +479,9 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
         if (forced) {
           setTerminatedSessionCache(updatedSession);
+          setTerminatedReasonText(forcedReason);
           setTerminatedByProctor(true);
-          setShowStrikeWarningModal(false);
+          setStrikeModalReason(null);
         } else {
           onSubmitted(updatedSession);
         }
@@ -259,36 +492,235 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
         setSubmitting(false);
       }
     },
-    [exam, existingAttempt, onSubmitted, session]
+    [exam, existingAttempt, onSubmitted, recordSnapshot, session, stopCameraStream]
   );
 
-  // Register a screen/tab exit violation with strict 2-strike rule
-  const registerLeaveViolation = useCallback(() => {
-    if (showInstructions || submittedOnceRef.current || terminatedByProctor) return;
-    const now = Date.now();
-    // Grace period of 2s immediately after starting (e.g. fullscreen transition prompt)
-    if (now - examStartedAtRef.current < 2000) return;
-    // Debounce simultaneous blur + visibilitychange for the same switch
-    if (now - lastViolationAtRef.current < VIOLATION_COOLDOWN_MS) return;
+  // Unified 2-Strike Violation Handler (Tab switch, Camera off, or Prolonged Absence/Obstruction)
+  const registerStrikeViolation = useCallback(
+    (reason: string, snapshotReason: ProctoringSnapshot['reason'] = 'alerta_salida') => {
+      if (showInstructions || submittedOnceRef.current || terminatedByProctor) return;
+      const now = Date.now();
+      if (now - examStartedAtRef.current < 2500) return;
+      if (now - lastViolationAtRef.current < VIOLATION_COOLDOWN_MS) return;
 
-    lastViolationAtRef.current = now;
-    const nextCount = tabSwitchesRef.current + 1;
-    tabSwitchesRef.current = nextCount;
-    setTabSwitches(nextCount);
+      lastViolationAtRef.current = now;
+      const nextCount = tabSwitchesRef.current + 1;
+      tabSwitchesRef.current = nextCount;
+      setTabSwitches(nextCount);
 
-    if (nextCount >= MAX_ALLOWED_LEAVES) {
-      // 2ND STRIKE: Immediate automatic termination & submission
-      setShowConfirmSubmit(false);
-      setShowStrikeWarningModal(false);
-      handleFinalSubmit({ forcedByProctor: true, overrideTabSwitches: nextCount });
-    } else {
-      // 1ST STRIKE: Blocking warning modal ("1 oportunidad más")
-      setShowStrikeWarningModal(true);
-      saveDraft(nextCount);
+      recordSnapshot(snapshotReason, reason);
+
+      if (nextCount >= MAX_ALLOWED_STRIKES) {
+        setShowConfirmSubmit(false);
+        setStrikeModalReason(null);
+        handleFinalSubmit({
+          forcedByProctor: true,
+          forcedReason: reason,
+          overrideTabSwitches: nextCount,
+        });
+      } else {
+        setStrikeModalReason(reason);
+        saveDraft(nextCount);
+      }
+    },
+    [showInstructions, terminatedByProctor, recordSnapshot, handleFinalSubmit, saveDraft]
+  );
+
+  // Monitor webcam stream ended/muted + continuous live-track enforcement during active exam
+  useEffect(() => {
+    if (showInstructions || terminatedByProctor || submittedOnceRef.current) return;
+
+    const triggerCameraLost = () => {
+      if (submittedOnceRef.current || terminatedByProctor) return;
+      setCameraState('denied');
+      setCameraLockActive(true);
+      setCameraReconnectCountdown(20);
+      cameraBlockedEventsRef.current += 1;
+      registerStrikeViolation(
+        'La cámara fue apagada, desconectada o perdió el permiso durante la evaluación.',
+        'camara_tapada'
+      );
+    };
+
+    const videoTrack = streamRef.current?.getVideoTracks()[0];
+    if (videoTrack) {
+      videoTrack.addEventListener('ended', triggerCameraLost);
+      videoTrack.addEventListener('mute', triggerCameraLost);
     }
-  }, [showInstructions, terminatedByProctor, handleFinalSubmit, saveDraft]);
 
-  // Timer tick
+    // Heartbeat guard: ensures exam content can NEVER remain unlocked without a live track
+    const guardTimer = window.setInterval(() => {
+      if (submittedOnceRef.current || terminatedByProctor) return;
+      if (!hasLiveCameraTrack()) {
+        if (!cameraLockActive) {
+          triggerCameraLost();
+        }
+      } else if (cameraLockActive) {
+        setCameraLockActive(false);
+        setCameraReconnectCountdown(20);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(guardTimer);
+      if (videoTrack) {
+        videoTrack.removeEventListener('ended', triggerCameraLost);
+        videoTrack.removeEventListener('mute', triggerCameraLost);
+      }
+    };
+  }, [
+    cameraState,
+    cameraLockActive,
+    showInstructions,
+    terminatedByProctor,
+    hasLiveCameraTrack,
+    registerStrikeViolation,
+  ]);
+
+  // 20-second hard countdown when camera is turned off mid-exam: if not restored, auto-terminate!
+  useEffect(() => {
+    if (!cameraLockActive || showInstructions || terminatedByProctor || submittedOnceRef.current) return;
+
+    const timer = window.setInterval(() => {
+      setCameraReconnectCountdown((prev) => {
+        if (prev <= 1) {
+          handleFinalSubmit({
+            forcedByProctor: true,
+            forcedReason: 'La cámara permaneció desactivada sin restablecerse durante el tiempo límite.',
+            overrideTabSwitches: Math.max(MAX_ALLOWED_STRIKES, tabSwitchesRef.current),
+          });
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [cameraLockActive, showInstructions, terminatedByProctor, handleFinalSubmit]);
+
+  // Real-time AI Camera Vision Loop (Face Occlusion + Cell Phone + Gaze Deviation every 750ms)
+  useEffect(() => {
+    if (cameraState !== 'active' || terminatedByProctor) return;
+    if (!scratchCanvasRef.current) {
+      scratchCanvasRef.current = document.createElement('canvas');
+    }
+
+    let runningFrame = false;
+    const intervalMs = 750;
+
+    const timer = window.setInterval(async () => {
+      if (runningFrame || !videoRef.current || !scratchCanvasRef.current || submittedOnceRef.current) return;
+      runningFrame = true;
+
+      try {
+        const analysis = await analyzeVideoFrame(videoRef.current, scratchCanvasRef.current);
+        lastHighlightBoxRef.current = analysis.highlightBox;
+        setLiveFrame(analysis);
+        if (analysis.aiActive && !visionReady) {
+          setVisionReady(true);
+        }
+
+        if (showInstructions) return;
+
+        // Active exam telemetry & strict focus / phone / face-occlusion enforcement
+        totalChecksRef.current += 1;
+
+        if (analysis.status === 'focused') {
+          focusedChecksRef.current += 1;
+          consecutiveBadFramesRef.current = 0;
+          consecutivePhoneFramesRef.current = 0;
+          setFocusAlertBanner(null);
+
+          const now = Date.now();
+          if (
+            now - lastPeriodicSnapAtRef.current > 120000 &&
+            snapshotsRef.current.filter((s) => s.reason === 'periodica').length < 2
+          ) {
+            lastPeriodicSnapAtRef.current = now;
+            recordSnapshot('periodica', 'Verificación periódica de identidad y enfoque', undefined);
+          }
+        } else if (analysis.status === 'phone_detected') {
+          // HIGHEST PRIORITY: Cell phone detected in front of camera!
+          consecutivePhoneFramesRef.current += 1;
+          setFocusAlertBanner(analysis.message);
+
+          if (consecutivePhoneFramesRef.current >= 2) {
+            consecutivePhoneFramesRef.current = 0;
+            consecutiveBadFramesRef.current = 0;
+            phoneDetectedEventsRef.current += 1;
+            registerStrikeViolation(
+              `Se detectó un teléfono celular frente a la cámara (${analysis.phoneConfidence}% de certeza). No está permitido tomar fotos ni usar celular durante la evaluación.`,
+              'celular_detectado'
+            );
+          }
+        } else {
+          consecutivePhoneFramesRef.current = 0;
+          consecutiveBadFramesRef.current += 1;
+          const streak = consecutiveBadFramesRef.current;
+
+          // Immediate visible banner after ~1.5s (2 frames) so the candidate sees instant response
+          if (streak >= 2) {
+            setFocusAlertBanner(analysis.message);
+          }
+
+          // Evidence capture at ~3s (4 frames)
+          if (streak === 4) {
+            if (analysis.status === 'camera_blocked') {
+              cameraBlockedEventsRef.current += 1;
+              recordSnapshot('camara_tapada', analysis.message, analysis.highlightBox);
+            } else if (analysis.status === 'multiple_faces') {
+              multipleFacesEventsRef.current += 1;
+              recordSnapshot('multiples_rostros', analysis.message, analysis.highlightBox);
+            } else if (analysis.status === 'face_covered') {
+              faceAbsentEventsRef.current += 1;
+              recordSnapshot('rostro_cubierto', analysis.message, analysis.highlightBox);
+            } else {
+              faceAbsentEventsRef.current += 1;
+              recordSnapshot('alerta_enfoque', analysis.message, analysis.highlightBox);
+            }
+          }
+
+          // Formal Security Strike at ~5.2s (7 consecutive frames) for covered face/blocked lens/multiple faces
+          // or ~6s (8 frames) for looking away
+          const strikeThreshold = analysis.status === 'looking_away' ? 8 : 7;
+          if (streak >= strikeThreshold) {
+            consecutiveBadFramesRef.current = 0;
+            if (analysis.status === 'camera_blocked') {
+              registerStrikeViolation(
+                'Se mantuvo la cámara tapada o sin imagen durante la evaluación.',
+                'camara_tapada'
+              );
+            } else if (analysis.status === 'multiple_faces') {
+              registerStrikeViolation(
+                'Se detectó más de una persona frente a la cámara durante la evaluación.',
+                'multiples_rostros'
+              );
+            } else if (analysis.status === 'face_covered') {
+              registerStrikeViolation(
+                'Se detectó el rostro cubierto u obstruido con un objeto, mano o celular frente a la cámara.',
+                'rostro_cubierto'
+              );
+            } else {
+              registerStrikeViolation(
+                'Ausencia o desvío sostenido del rostro frente a la cámara (posible consulta a otro dispositivo).',
+                'alerta_enfoque'
+              );
+            }
+          }
+        }
+
+        if (totalChecksRef.current > 0) {
+          setFocusPct(Math.round((focusedChecksRef.current / totalChecksRef.current) * 100));
+        }
+      } finally {
+        runningFrame = false;
+      }
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [cameraState, showInstructions, terminatedByProctor, visionReady, recordSnapshot, registerStrikeViolation]);
+
+  // Countdown timer
   useEffect(() => {
     if (showInstructions || terminatedByProctor) return;
     const timer = window.setInterval(() => {
@@ -312,7 +744,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     return () => window.clearInterval(interval);
   }, [showInstructions, terminatedByProctor, saveDraft]);
 
-  // Strict Proctoring Listeners (Tab Switch, Window Blur, Mobile App Switch, Copy/Paste/Context/Shortcuts/Unload)
+  // Strict Anti-Tab-Switch & Anti-Copy/Paste Listeners
   useEffect(() => {
     if (showInstructions || terminatedByProctor) return;
 
@@ -320,21 +752,26 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        registerLeaveViolation();
+        registerStrikeViolation(
+          'Saliste de la pestaña o cambiaste de aplicación durante la evaluación.',
+          'alerta_salida'
+        );
       }
     };
 
     const handleWindowBlur = () => {
-      // Short check to confirm focus genuinely left the page (not an internal UI element)
       blurTimer = window.setTimeout(() => {
         if (!document.hasFocus() || document.hidden) {
-          registerLeaveViolation();
+          registerStrikeViolation(
+            'Cambiaste de ventana o saliste de la pantalla de evaluación.',
+            'alerta_salida'
+          );
         }
       }, 180);
     };
 
     const handlePageHide = () => {
-      registerLeaveViolation();
+      registerStrikeViolation('Se abandonó la página de evaluación.', 'alerta_salida');
     };
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -396,19 +833,34 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
       document.removeEventListener('contextmenu', handleContextMenu);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showInstructions, terminatedByProctor, registerLeaveViolation, flashCopyNotice]);
+  }, [showInstructions, terminatedByProctor, registerStrikeViolation, flashCopyNotice]);
 
   const handleStartExamNow = () => {
+    // Hard server-grade client check: refuse starting without an actually live video track & focused face
+    if (!hasLiveCameraTrack() || cameraState !== 'active' || liveFrame.status !== 'focused') {
+      setCameraError(
+        'No puedes iniciar el examen sin conceder permiso a la cámara y mantener tu rostro enfocado en pantalla.'
+      );
+      return;
+    }
+
     examStartedAtRef.current = Date.now();
-    // Try fullscreen politely on desktop without blocking mobile browsers
+    lastPeriodicSnapAtRef.current = Date.now();
+    // Capture initial identity verification photo
+    recordSnapshot('inicio', 'Verificación inicial de identidad al comenzar la prueba');
     try {
       if (document.documentElement.requestFullscreen && window.innerWidth >= 1024) {
         document.documentElement.requestFullscreen().catch(() => {});
       }
     } catch {
-      // Ignore if unsupported
+      // Ignore
     }
     setShowInstructions(false);
+  };
+
+  const handleCancelFromInstructions = () => {
+    stopCameraStream();
+    onExit();
   };
 
   const formatClock = (secs: number) => {
@@ -457,7 +909,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     });
   };
 
-  // ==================== SCREEN: AUTO-TERMINATED ON 2ND LEAVE ====================
+  // ==================== SCREEN: AUTO-TERMINATED ON 2ND VIOLATION ====================
   if (terminatedByProctor) {
     return (
       <div className="min-h-screen bg-[#FAFAFA] text-zinc-950 flex items-center justify-center p-4">
@@ -468,15 +920,18 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
           <div className="space-y-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-red-700">
-              Evaluación Cerrada Automáticamente
+              Evaluación Finalizada Automáticamente
             </p>
             <h1 className="text-xl font-semibold text-black">
-              Se detectó una segunda salida de la pantalla de examen
+              Se detectó una segunda falta de supervisión
             </h1>
             <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">
-              De acuerdo con las normas de integridad de la prueba <strong>{exam.short_title}</strong>, tras la
-              advertencia previa se ha dado por finalizada automáticamente tu evaluación y se enviaron las{' '}
-              <strong>{answeredCount}</strong> respuesta(s) registradas hasta ese momento al área de Recursos Humanos.
+              <strong>Motivo:</strong> {terminatedReasonText}
+            </p>
+            <p className="text-xs text-zinc-600 leading-relaxed">
+              Conforme a las políticas de integridad de <strong>{exam.short_title}</strong>, tu examen se dio por
+              terminado y se enviaron las <strong>{answeredCount}</strong> respuesta(s) registradas junto con el
+              registro de supervisión a Recursos Humanos.
             </p>
           </div>
 
@@ -485,10 +940,10 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               <strong>Módulo cerrado:</strong> {exam.short_title}
             </p>
             <p>
-              <strong>Salidas de ventana registradas:</strong> {tabSwitches} / {MAX_ALLOWED_LEAVES}
+              <strong>Nivel de enfoque en cámara:</strong> {focusPct}%
             </p>
             <p>
-              <strong>Estado:</strong> Registrado con alerta de supervisión en tu expediente.
+              <strong>Alertas acumuladas:</strong> {tabSwitches} / {MAX_ALLOWED_STRIKES}
             </p>
           </div>
 
@@ -507,16 +962,18 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     );
   }
 
-  // ==================== SCREEN: PRE-EXAM INSTRUCTIONS & ANTI-CHEAT NOTICE ====================
+  // ==================== SCREEN: PRE-EXAM INSTRUCTIONS + MANDATORY CAMERA CHECK ====================
   if (showInstructions) {
+    const canStart = hasLiveCameraTrack() && cameraState === 'active' && liveFrame.status === 'focused';
+
     return (
-      <div className="min-h-screen bg-[#FAFAFA] text-zinc-950 flex items-center justify-center p-4">
-        <div className="corp-card max-w-2xl w-full rounded-md p-6 sm:p-9">
-          <div className="flex items-center justify-between pb-4 border-b border-zinc-200 mb-5">
+      <div className="min-h-screen bg-[#FAFAFA] text-zinc-950 flex items-center justify-center p-3.5 sm:p-6">
+        <div className="corp-card max-w-2xl w-full rounded-md p-5 sm:p-8 space-y-5">
+          <div className="flex items-center justify-between pb-4 border-b border-zinc-200">
             <img src={BRANDING.symbolLogoUrl} alt="Símbolo" className="h-8 w-8 object-contain" />
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleCancelFromInstructions}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-black"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -524,77 +981,206 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             </button>
           </div>
 
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
-            Instrucciones Oficiales de Evaluación
-          </p>
-          <h1 className="mt-1.5 text-xl sm:text-2xl font-semibold tracking-tight text-black">
-            {exam.title}
-          </h1>
-          <p className="mt-2 text-xs sm:text-sm text-zinc-600 leading-relaxed">{exam.description}</p>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-500">
+              Instrucciones y Verificación de Cámara
+            </p>
+            <h1 className="mt-1 text-xl sm:text-2xl font-semibold tracking-tight text-black">
+              {exam.title}
+            </h1>
+            <p className="mt-1.5 text-xs sm:text-sm text-zinc-600 leading-relaxed">{exam.description}</p>
+          </div>
 
-          <div className="mt-5 grid grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
               <p className="text-[10px] uppercase tracking-wider text-zinc-500">Duración</p>
-              <p className="mt-1 text-sm sm:text-base font-semibold text-black tabular-nums">
+              <p className="mt-0.5 text-sm sm:text-base font-semibold text-black tabular-nums">
                 {exam.duration_minutes} min
               </p>
             </div>
             <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
               <p className="text-[10px] uppercase tracking-wider text-zinc-500">Preguntas</p>
-              <p className="mt-1 text-sm sm:text-base font-semibold text-black tabular-nums">
+              <p className="mt-0.5 text-sm sm:text-base font-semibold text-black tabular-nums">
                 {questions.length} ítems
               </p>
             </div>
             <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
-              <p className="text-[10px] uppercase tracking-wider text-zinc-500">Supervisión</p>
-              <p className="mt-1 text-sm sm:text-base font-semibold text-black">Estricta</p>
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">Cámara</p>
+              <p className="mt-0.5 text-sm sm:text-base font-semibold text-black">Obligatoria</p>
             </div>
           </div>
 
-          <div className="mt-5 rounded bg-zinc-50 border border-zinc-200 p-4 text-xs sm:text-sm text-zinc-700 leading-relaxed flex items-start gap-3">
+          {/* Mandatory Camera Calibration Box */}
+          <div className="rounded-md border border-zinc-300 bg-zinc-50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-black">
+                <Camera className="w-4 h-4" />
+                <span>Paso obligatorio: Encender cámara frontal</span>
+              </div>
+              {cameraState === 'active' && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border ${
+                    liveFrame.status === 'focused'
+                      ? 'bg-black text-white border-black'
+                      : 'bg-amber-50 text-amber-900 border-amber-300'
+                  }`}
+                >
+                  {liveFrame.status === 'focused' ? '✓ Rostro enfocado' : 'Ajusta tu posición'}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+              {/* Live Camera Viewport */}
+              <div className="sm:col-span-5 relative aspect-[4/3] w-full rounded bg-zinc-950 overflow-hidden border border-zinc-300 flex items-center justify-center">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className={`w-full h-full object-cover scale-x-[-1] ${
+                    cameraState === 'active' ? 'block' : 'hidden'
+                  }`}
+                />
+
+                {cameraState === 'active' && (
+                  <div className="pointer-events-none absolute inset-0">
+                    {/* Center face guide */}
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <div
+                        className={`w-28 h-36 rounded-full border-2 border-dashed transition ${
+                          liveFrame.status === 'focused'
+                            ? 'border-emerald-400/90'
+                            : liveFrame.status === 'phone_detected' ||
+                              liveFrame.status === 'face_covered' ||
+                              liveFrame.status === 'camera_blocked'
+                            ? 'border-red-500'
+                            : 'border-amber-400/90'
+                        }`}
+                      />
+                    </div>
+
+                    {/* Live AI Detection Box (mirrored horizontally to match scale-x-[-1] video) */}
+                    {liveFrame.highlightBox && (
+                      <div
+                        className={`absolute border-2 ${
+                          liveFrame.highlightBox.severity === 'danger'
+                            ? 'border-red-500 bg-red-500/15'
+                            : liveFrame.highlightBox.severity === 'warn'
+                            ? 'border-amber-400'
+                            : 'border-emerald-400/80'
+                        }`}
+                        style={{
+                          left: `${Math.max(0, (1 - liveFrame.highlightBox.x - liveFrame.highlightBox.w) * 100)}%`,
+                          top: `${liveFrame.highlightBox.y * 100}%`,
+                          width: `${liveFrame.highlightBox.w * 100}%`,
+                          height: `${liveFrame.highlightBox.h * 100}%`,
+                        }}
+                      >
+                        <span
+                          className={`absolute -top-4 left-0 px-1 py-0.5 text-[8px] font-bold text-white whitespace-nowrap ${
+                            liveFrame.highlightBox.severity === 'danger'
+                              ? 'bg-red-600'
+                              : liveFrame.highlightBox.severity === 'warn'
+                              ? 'bg-amber-600'
+                              : 'bg-emerald-600'
+                          }`}
+                        >
+                          {liveFrame.highlightBox.label}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {cameraState !== 'active' && (
+                  <div className="text-center p-4 text-zinc-400 space-y-2">
+                    <CameraOff className="w-7 h-7 mx-auto opacity-75" />
+                    <p className="text-[11px]">Cámara apagada</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Camera Controls & Instructions */}
+              <div className="sm:col-span-7 space-y-2.5 text-xs text-zinc-600">
+                <p className="leading-relaxed">
+                  Para garantizar la transparencia y evitar fotografías de la pantalla con otros dispositivos, la
+                  cámara permanecerá encendida verificando que te mantienes enfocada en el examen.
+                </p>
+
+                {cameraState === 'active' ? (
+                  <div
+                    className={`rounded p-2.5 text-xs font-medium border ${
+                      liveFrame.status === 'focused'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {liveFrame.message}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={cameraState === 'requesting'}
+                    onClick={requestCameraAccess}
+                    className="corp-btn-primary w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded px-4 py-2.5 text-xs font-semibold"
+                  >
+                    {cameraState === 'requesting' ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Solicitando permiso...
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-3.5 h-3.5" />
+                        Encender Cámara Ahora
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {cameraError && (
+                  <p className="text-xs text-red-700 font-medium leading-relaxed">{cameraError}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded bg-zinc-50 border border-zinc-200 p-3.5 text-xs text-zinc-700 leading-relaxed flex items-start gap-2.5">
             <Info className="w-4 h-4 text-black shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-black mb-1">Cómo responder:</p>
-              <p>{exam.instructions}</p>
-            </div>
+            <p>
+              <strong>Indicaciones:</strong> {exam.instructions}
+            </p>
           </div>
 
-          {/* Strict Anti-AI / Anti-Tab-Switch Warning Box */}
-          <div className="mt-3 rounded border border-red-200 bg-red-50 p-4 text-xs text-red-900 space-y-1.5">
+          {/* Strict Anti-Cheat Notice */}
+          <div className="rounded border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-1">
             <div className="flex items-center gap-2 font-semibold text-red-950">
               <Lock className="w-4 h-4 shrink-0 text-red-700" />
-              <span>Regla estricta anti-abandono y uso de IA</span>
+              <span>Supervisión estricta (regla de 2 oportunidades)</span>
             </div>
             <p className="leading-relaxed">
-              No está permitido cambiar de pestaña, minimizar el navegador, abrir otra aplicación ni copiar/pegar
-              respuestas externas durante la evaluación.
+              Cambiar de pestaña/app, tapar la cámara, desviar el rostro de forma prolongada o intentar copiar/pegar
+              respuestas activa una alerta de última oportunidad. Al segundo incidente el examen se{' '}
+              <strong>cierra y envía automáticamente</strong>.
             </p>
-            <ul className="list-disc pl-5 space-y-0.5 font-medium">
-              <li>
-                <strong>1.ª salida de pantalla:</strong> recibirás una alerta formal indicándote que te queda{' '}
-                <strong>una sola oportunidad</strong>.
-              </li>
-              <li>
-                <strong>2.ª salida de pantalla:</strong> el examen se dará por{' '}
-                <strong>terminado y enviado automáticamente</strong> con alerta a Recursos Humanos.
-              </li>
-            </ul>
           </div>
 
-          <div className="mt-7 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+          <div className="pt-1 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleCancelFromInstructions}
               className="corp-btn-secondary w-full sm:w-auto rounded px-5 py-2.5 text-xs font-medium"
             >
               Cancelar
             </button>
             <button
               type="button"
+              disabled={!canStart}
               onClick={handleStartExamNow}
-              className="corp-btn-primary w-full sm:w-auto rounded px-7 py-3 sm:py-2.5 text-xs font-semibold uppercase tracking-wider"
+              className="corp-btn-primary w-full sm:w-auto rounded px-7 py-3 sm:py-2.5 text-xs font-semibold uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              Acepto las reglas — Iniciar Examen
+              {canStart ? 'Iniciar Examen con Cámara Activa' : 'Enciende y enfoca tu cámara para iniciar'}
             </button>
           </div>
         </div>
@@ -602,7 +1188,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     );
   }
 
-  // ==================== ACTIVE MOBILE-FRIENDLY PROCTORED EXAM ====================
+  // ==================== ACTIVE PROCTORED EXAM ====================
   const wordsCount = (currentAnswer?.text_answer || '')
     .trim()
     .split(/\s+/)
@@ -610,7 +1196,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-zinc-950 flex flex-col select-none">
-      {/* Compact Sticky Header optimized for both Mobile & Desktop */}
+      {/* Compact Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white">
         <div className="max-w-4xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -618,7 +1204,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-black truncate">{exam.short_title}</p>
               <p className="text-[11px] text-zinc-500 tabular-nums">
-                Pregunta {currentIndex + 1}/{questions.length} · {answeredCount} resp.
+                P{currentIndex + 1}/{questions.length} · {answeredCount} resp.
               </p>
             </div>
           </div>
@@ -638,22 +1224,33 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               ) : null}
             </div>
 
-            {/* Live Strike Indicator */}
+            {/* Live Focus Telemetry Pill */}
             <div
-              title="Control de permanencia en pantalla"
+              title="Enfoque detectado en cámara"
               className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] sm:text-[11px] font-semibold border tabular-nums ${
-                tabSwitches > 0
+                liveFrame.status !== 'focused'
                   ? 'bg-red-50 border-red-300 text-red-800'
+                  : 'bg-zinc-50 border-zinc-200 text-zinc-700'
+              }`}
+            >
+              <Eye className="w-3 h-3" />
+              <span>{focusPct}%</span>
+            </div>
+
+            {/* Live Strike Pill */}
+            <div
+              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] sm:text-[11px] font-semibold border ${
+                tabSwitches > 0
+                  ? 'bg-red-600 border-red-600 text-white'
                   : 'bg-zinc-50 border-zinc-200 text-zinc-600'
               }`}
             >
               <ShieldAlert className="w-3 h-3" />
-              <span>
-                {tabSwitches > 0 ? 'Última oport.' : 'Activa'}
-              </span>
+              <span className="hidden xs:inline">{tabSwitches > 0 ? 'Última oport.' : 'Activa'}</span>
+              <span className="xs:hidden">{tabSwitches}/2</span>
             </div>
 
-            {/* Countdown Clock */}
+            {/* Timer */}
             <div
               className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-mono font-semibold border tabular-nums ${
                 isTimeCritical
@@ -669,7 +1266,6 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           </div>
         </div>
 
-        {/* Thin Black Progress Track */}
         <div className="w-full h-1 bg-zinc-100">
           <div
             className="h-full bg-black transition-all duration-300"
@@ -678,15 +1274,23 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
         </div>
       </header>
 
-      {/* Inline Anti-Copy / Anti-Paste Notice */}
+      {/* Real-time Camera Focus Warning Banner */}
+      {focusAlertBanner && (
+        <div className="bg-red-600 text-white px-4 py-2 text-xs text-center font-medium flex items-center justify-center gap-2">
+          <Camera className="w-4 h-4 shrink-0" />
+          <span>{focusAlertBanner}</span>
+        </div>
+      )}
+
+      {/* Inline Copy/Paste Blocked Notice */}
       {copyBlockedNotice && (
         <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-900 text-center font-medium">
           {copyBlockedNotice}
         </div>
       )}
 
-      {/* Main Question Content */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-7 pb-24 sm:pb-8 flex flex-col justify-between gap-5">
+      {/* Main Question Workspace */}
+      <main className="flex-1 max-w-4xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-7 pb-28 sm:pb-10 flex flex-col justify-between gap-5">
         {currentQuestion && (
           <div className="corp-card rounded-md p-4 sm:p-8">
             <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-zinc-100">
@@ -731,7 +1335,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               {currentQuestion.prompt}
             </h2>
 
-            {/* LIKERT (Mobile stacked full-width touch buttons, Desktop 5-col) */}
+            {/* LIKERT */}
             {currentQuestion.question_type === 'likert' && (
               <div className="mt-6 grid grid-cols-1 sm:grid-cols-5 gap-2.5">
                 {LIKERT_SCALE.map((item) => {
@@ -768,7 +1372,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               </div>
             )}
 
-            {/* DISC MOST / LEAST (Mobile 2-col thumb buttons below statement) */}
+            {/* DISC */}
             {currentQuestion.question_type === 'disc_choice' && (
               <div className="mt-5 space-y-2.5">
                 <p className="text-xs text-zinc-500 mb-2">
@@ -870,7 +1474,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               </div>
             )}
 
-            {/* OPEN TEXT (Editable textarea, paste blocked via event) */}
+            {/* OPEN TEXT */}
             {currentQuestion.question_type === 'open_text' && (
               <div className="mt-5 space-y-2.5 select-text">
                 <textarea
@@ -887,8 +1491,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                   <span>
-                    Palabras:{' '}
-                    <strong className="text-black tabular-nums">{wordsCount}</strong> (mínimo recomendado:{' '}
+                    Palabras: <strong className="text-black tabular-nums">{wordsCount}</strong> (mínimo recomendado:{' '}
                     {currentQuestion.rubric?.min_words || 25})
                   </span>
                   <span>Pegado bloqueado · Redacción propia</span>
@@ -898,9 +1501,8 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           </div>
         )}
 
-        {/* Desktop Navigation + Collapsible Question Map on Mobile */}
+        {/* Navigation + Question Map */}
         <div className="space-y-3">
-          {/* Desktop Prev / Next */}
           <div className="hidden sm:flex items-center justify-between gap-3">
             <button
               type="button"
@@ -933,7 +1535,6 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             )}
           </div>
 
-          {/* Question Map (always open on desktop, collapsible toggle on mobile) */}
           <div className="corp-card rounded-md p-3.5 sm:p-4">
             <div className="flex items-center justify-between text-xs text-zinc-600">
               <button
@@ -988,7 +1589,45 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
         </div>
       </main>
 
-      {/* Fixed Thumb-Friendly Mobile Bottom Navigation Bar */}
+      {/* Floating Compact Live Camera Proctoring Monitor (Desktop bottom-right, Mobile above bottom bar) */}
+      <div className="fixed bottom-[66px] right-3 sm:bottom-5 sm:right-5 z-30 bg-white border border-zinc-300 rounded-md shadow-lg overflow-hidden w-24 sm:w-36">
+        <div className="relative aspect-[4/3] bg-zinc-950">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className="w-full h-full object-cover scale-x-[-1]"
+          />
+          <span
+            className={`absolute top-1.5 left-1.5 w-2 h-2 rounded-full ${
+              liveFrame.status === 'focused' ? 'bg-emerald-400' : 'bg-red-500 animate-pulse'
+            }`}
+          />
+        </div>
+        <div className="px-2 py-1 bg-white border-t border-zinc-200 flex items-center justify-between text-[10px] font-medium text-zinc-700">
+          <span
+            className={`truncate ${
+              liveFrame.status === 'phone_detected' || liveFrame.status === 'face_covered'
+                ? 'text-red-700 font-bold'
+                : ''
+            }`}
+          >
+            {liveFrame.status === 'focused'
+              ? 'Enfocada'
+              : liveFrame.status === 'phone_detected'
+              ? '¡Celular!'
+              : liveFrame.status === 'face_covered'
+              ? 'Cubierto'
+              : liveFrame.status === 'camera_blocked'
+              ? 'Tapada'
+              : 'Sin foco'}
+          </span>
+          <span className="font-bold text-black tabular-nums">{focusPct}%</span>
+        </div>
+      </div>
+
+      {/* Fixed Mobile Bottom Navigation */}
       <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-zinc-200 px-3.5 py-2.5 flex items-center gap-2.5 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]">
         <button
           type="button"
@@ -1021,8 +1660,59 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
         )}
       </div>
 
+      {/* ==================== HARD CAMERA-OFF LOCK OVERLAY (CANNOT SEE EXAM WITHOUT LIVE CAMERA) ==================== */}
+      {cameraLockActive && !terminatedByProctor && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-white/95 backdrop-blur-md p-4">
+          <div className="corp-card max-w-md w-full rounded-md p-6 border-2 border-red-600 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 rounded bg-red-600 text-white flex items-center justify-center mx-auto">
+              <CameraOff className="w-6 h-6" />
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-red-700">
+                Examen Bloqueado · Requisito Obligatorio
+              </p>
+              <h3 className="text-lg font-bold text-black">
+                Tu cámara se apagó o perdió el permiso
+              </h3>
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                No puedes visualizar ni responder las preguntas mientras tu cámara esté desactivada. Reactiva el
+                permiso de cámara ahora mismo para continuar.
+              </p>
+            </div>
+
+            <div className="rounded bg-red-50 border border-red-200 p-3 text-xs text-red-900 font-semibold tabular-nums">
+              Cierre automático del examen en: {cameraReconnectCountdown} segundos
+            </div>
+
+            {cameraError && (
+              <p className="text-xs text-red-700 leading-relaxed">{cameraError}</p>
+            )}
+
+            <button
+              type="button"
+              disabled={cameraState === 'requesting'}
+              onClick={requestCameraAccess}
+              className="corp-btn-primary w-full rounded py-3 text-xs font-semibold uppercase tracking-wider inline-flex items-center justify-center gap-2"
+            >
+              {cameraState === 'requesting' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Activando cámara...
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4" />
+                  Reactivar Cámara para Continuar
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ==================== STRIKE 1 BLOCKING WARNING MODAL ==================== */}
-      {showStrikeWarningModal && !terminatedByProctor && (
+      {strikeModalReason && !terminatedByProctor && !cameraLockActive && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="corp-card max-w-md w-full rounded-md p-6 border-2 border-red-600 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
@@ -1041,19 +1731,20 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
 
             <div className="rounded bg-red-50 border border-red-200 p-3.5 text-xs text-red-950 leading-relaxed space-y-2">
               <p>
-                El sistema detectó que <strong>saliste de la página o cambiaste de aplicación</strong> durante la
-                evaluación. No está permitido buscar respuestas en internet ni utilizar herramientas de inteligencia
-                artificial.
+                <strong>Motivo detectado:</strong> {strikeModalReason}
+              </p>
+              <p>
+                No está permitido cambiar de página, usar herramientas de IA, tapar la cámara ni fotografiar la
+                pantalla con otro dispositivo.
               </p>
               <p className="font-semibold">
-                Si vuelves a salir de esta pantalla una vez más, el examen se dará por terminado y enviado
-                automáticamente en ese instante.
+                Si vuelve a ocurrir una segunda infracción, el examen se dará por terminado y enviado automáticamente.
               </p>
             </div>
 
             <button
               type="button"
-              onClick={() => setShowStrikeWarningModal(false)}
+              onClick={() => setStrikeModalReason(null)}
               className="corp-btn-primary w-full rounded py-3 text-xs font-semibold uppercase tracking-wider"
             >
               Entendido — Continuar Examen (Última Oportunidad)
@@ -1079,7 +1770,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">
               Has respondido <strong className="text-black">{answeredCount}</strong> de{' '}
               <strong className="text-black">{questions.length}</strong> preguntas. Una vez enviada no podrá
-              modificarse.
+              modificarse y la cámara se apagará automáticamente.
             </p>
 
             {answeredCount < questions.length && (

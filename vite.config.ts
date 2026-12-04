@@ -14,6 +14,7 @@ export default defineConfig({
           charts: ['recharts'],
           supabase: ['@supabase/supabase-js'],
           icons: ['lucide-react'],
+          vision: ['@mediapipe/tasks-vision'],
         },
       },
     },

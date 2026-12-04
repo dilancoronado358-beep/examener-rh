@@ -195,7 +195,7 @@ export function App() {
           {!adminData ? (
             <div className="py-24 flex flex-col items-center justify-center gap-3 text-zinc-500">
               <Loader2 className="w-6 h-6 animate-spin text-zinc-950" />
-              <p className="text-sm">Sincronizando información con Supabase...</p>
+              <p className="text-sm">Sincronizando información del sistema...</p>
             </div>
           ) : (
             <>

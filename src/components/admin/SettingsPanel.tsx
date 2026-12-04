@@ -1,16 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
-  ClipboardCheck,
-  Copy,
-  Database,
-  Download,
   KeyRound,
   Loader2,
+  Lock,
+  MessageCircle,
+  Server,
+  ShieldAlert,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import { SUPABASE_CONFIG } from '../../config/branding';
 import { adminChangePassword, adminCreateUser } from '../../lib/supabase';
 import type { AdminUser } from '../../types';
 
@@ -44,16 +44,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [changingPwd, setChangingPwd] = useState(false);
   const [pwdFeedback, setPwdFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
-  const [sqlText, setSqlText] = useState('');
-  const [copiedSql, setCopiedSql] = useState(false);
-
-  useEffect(() => {
-    fetch('/schema.sql')
-      .then((res) => (res.ok ? res.text() : ''))
-      .then((txt) => setSqlText(txt))
-      .catch(() => setSqlText(''));
-  }, []);
-
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     setUserFeedback(null);
@@ -70,7 +60,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setNewPassword('');
       setNewFullName('');
       setNewEmail('');
-      setUserFeedback({ type: 'ok', msg: 'Usuario administrador creado correctamente en Supabase.' });
+      setUserFeedback({ type: 'ok', msg: 'Usuario administrador creado correctamente.' });
       await onDataChanged();
     } catch (err) {
       setUserFeedback({
@@ -101,46 +91,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
-  const handleCopySql = async () => {
-    if (!sqlText) return;
-    await navigator.clipboard.writeText(sqlText);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2500);
-  };
-
   return (
     <div className="space-y-6">
-      {/* Supabase Connection Status */}
-      <section className="corp-card rounded-xl p-6">
+      {/* Corporate Platform Status Overview */}
+      <section className="corp-card rounded-md p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-zinc-950 text-white flex items-center justify-center shrink-0">
-              <Database className="w-4 h-4" />
+            <div className="w-10 h-10 rounded bg-black text-white flex items-center justify-center shrink-0">
+              <Server className="w-4 h-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-zinc-950">Base de Datos Supabase Activa</h2>
-                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-semibold text-black">
+                  Plataforma Corporativa de Evaluación Activa
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
                   <CheckCircle2 className="w-3 h-3 text-emerald-700" />
                   Operativo
                 </span>
               </div>
-              <p className="text-xs text-zinc-500 mt-1 font-mono">{SUPABASE_CONFIG.url}</p>
+              <p className="text-xs text-zinc-500 mt-1">
+                Infraestructura en la nube con respaldo automático y acceso cifrado · Ecuador (+593)
+              </p>
             </div>
           </div>
 
           <div className="flex gap-3 text-xs tabular-nums">
-            <div className="rounded-lg bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
+            <div className="rounded bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
               <p className="text-zinc-500 text-[11px]">Exámenes</p>
-              <p className="text-base font-bold text-zinc-950">{examsCount}</p>
+              <p className="text-base font-bold text-black">{examsCount}</p>
             </div>
-            <div className="rounded-lg bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
+            <div className="rounded bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
               <p className="text-zinc-500 text-[11px]">Preguntas</p>
-              <p className="text-base font-bold text-zinc-950">{questionsCount}</p>
+              <p className="text-base font-bold text-black">{questionsCount}</p>
             </div>
-            <div className="rounded-lg bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
-              <p className="text-zinc-500 text-[11px]">Admins</p>
-              <p className="text-base font-bold text-zinc-950">{admins.length}</p>
+            <div className="rounded bg-zinc-50 border border-zinc-200 px-4 py-2 text-center">
+              <p className="text-zinc-500 text-[11px]">Equipo RRHH</p>
+              <p className="text-base font-bold text-black">{admins.length}</p>
             </div>
           </div>
         </div>
@@ -148,9 +135,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
       {/* Admin Users + Change Password */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="corp-card rounded-xl p-6 space-y-5">
+        <div className="corp-card rounded-md p-6 space-y-5">
           <div>
-            <h3 className="text-sm font-semibold text-zinc-950 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-black flex items-center gap-2">
               <ShieldCheck className="w-4 h-4" />
               Usuarios Administradores RRHH
             </h3>
@@ -163,10 +150,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {admins.map((ad) => (
               <div
                 key={ad.id}
-                className="rounded-lg bg-zinc-50 border border-zinc-200 px-4 py-3 flex items-center justify-between gap-3"
+                className="rounded bg-zinc-50 border border-zinc-200 px-4 py-3 flex items-center justify-between gap-3"
               >
                 <div>
-                  <p className="text-xs font-semibold text-zinc-950">
+                  <p className="text-xs font-semibold text-black">
                     {ad.full_name}{' '}
                     {ad.id === currentAdmin.id && (
                       <span className="text-[10px] text-zinc-500 font-normal ml-1">(Sesión actual)</span>
@@ -177,7 +164,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     <span className="capitalize">{ad.role}</span>
                   </p>
                 </div>
-                <span className="rounded-md bg-zinc-950 text-white px-2 py-0.5 text-[10px] font-medium">
+                <span className="rounded bg-black text-white px-2 py-0.5 text-[10px] font-medium">
                   Activo
                 </span>
               </div>
@@ -185,13 +172,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
 
           <form onSubmit={handleCreateAdmin} className="pt-4 border-t border-zinc-200 space-y-3">
-            <p className="text-xs font-semibold text-zinc-950 flex items-center gap-1.5">
+            <p className="text-xs font-semibold text-black flex items-center gap-1.5">
               <UserPlus className="w-3.5 h-3.5" />
               Agregar nuevo integrante RRHH
             </p>
             {userFeedback && (
               <div
-                className={`rounded-lg p-2.5 text-xs border ${
+                className={`rounded p-2.5 text-xs border ${
                   userFeedback.type === 'ok'
                     ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                     : 'bg-red-50 text-red-900 border-red-200'
@@ -207,7 +194,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={newFullName}
                 onChange={(e) => setNewFullName(e.target.value)}
                 placeholder="Nombre completo *"
-                className="corp-input rounded-lg px-3 py-2 text-xs"
+                className="corp-input rounded px-3 py-2 text-xs"
               />
               <input
                 type="text"
@@ -215,7 +202,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={newUsername}
                 onChange={(e) => setNewUsername(e.target.value)}
                 placeholder="Usuario de acceso *"
-                className="corp-input rounded-lg px-3 py-2 text-xs"
+                className="corp-input rounded px-3 py-2 text-xs"
               />
               <input
                 type="password"
@@ -223,14 +210,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Contraseña (mín. 6 caracteres) *"
-                className="corp-input rounded-lg px-3 py-2 text-xs"
+                className="corp-input rounded px-3 py-2 text-xs"
               />
               <select
                 value={newRole}
                 onChange={(e) =>
                   setNewRole(e.target.value as 'reclutador' | 'psicologo' | 'superadmin')
                 }
-                className="corp-input rounded-lg px-3 py-2 text-xs"
+                className="corp-input rounded px-3 py-2 text-xs"
               >
                 <option value="reclutador">Reclutador RRHH</option>
                 <option value="psicologo">Psicólogo Organizacional</option>
@@ -240,7 +227,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <button
               type="submit"
               disabled={creatingUser}
-              className="corp-btn-primary rounded-lg px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              className="corp-btn-primary rounded px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               {creatingUser && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Crear Usuario
@@ -249,21 +236,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         {/* Change Password */}
-        <div className="corp-card rounded-xl p-6 space-y-4">
+        <div className="corp-card rounded-md p-6 space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-zinc-950 flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-black flex items-center gap-2">
               <KeyRound className="w-4 h-4" />
               Seguridad de Cuenta ({currentAdmin.username})
             </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Todas las contraseñas se almacenan encriptadas mediante bcrypt (pgcrypto) en Supabase.
+              Las credenciales de acceso se almacenan cifradas bajo estándares corporativos de seguridad.
             </p>
           </div>
 
           <form onSubmit={handleChangePassword} className="space-y-3.5">
             {pwdFeedback && (
               <div
-                className={`rounded-lg p-3 text-xs border ${
+                className={`rounded p-3 text-xs border ${
                   pwdFeedback.type === 'ok'
                     ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
                     : 'bg-red-50 text-red-900 border-red-200'
@@ -280,7 +267,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 required
                 value={currentPwd}
                 onChange={(e) => setCurrentPwd(e.target.value)}
-                className="corp-input w-full rounded-lg px-3.5 py-2 text-sm"
+                className="corp-input w-full rounded px-3.5 py-2 text-sm"
               />
             </div>
 
@@ -292,14 +279,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 minLength={6}
                 value={nextPwd}
                 onChange={(e) => setNextPwd(e.target.value)}
-                className="corp-input w-full rounded-lg px-3.5 py-2 text-sm"
+                className="corp-input w-full rounded px-3.5 py-2 text-sm"
               />
             </div>
 
             <button
               type="submit"
               disabled={changingPwd}
-              className="corp-btn-primary rounded-lg px-5 py-2 text-xs font-semibold inline-flex items-center gap-2"
+              className="corp-btn-primary rounded px-5 py-2 text-xs font-semibold inline-flex items-center gap-2"
             >
               {changingPwd && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Actualizar Contraseña
@@ -308,42 +295,61 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </section>
 
-      {/* Complete SQL Script Viewer */}
-      <section className="corp-card rounded-xl p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-zinc-950">
-              Script SQL Completo para Supabase (supabase/schema.sql)
-            </h3>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Incluye tablas, políticas RLS, 21 RPCs, administrador Dilan1901, vacante Asesora Comercial y 126 preguntas.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleCopySql}
-              className="corp-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium"
-            >
-              {copiedSql ? <ClipboardCheck className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedSql ? 'SQL Copiado' : 'Copiar SQL'}
-            </button>
-            <a
-              href="/schema.sql"
-              download="supabase-rrhh-schema.sql"
-              className="corp-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Descargar .sql
-            </a>
-          </div>
+      {/* Active Corporate Supervision & Security Policies */}
+      <section className="corp-card rounded-md p-6 space-y-4">
+        <div className="pb-3 border-b border-zinc-200">
+          <h3 className="text-sm font-semibold text-black">
+            Protocolos de Seguridad y Supervisión Activos
+          </h3>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Controles automáticos vigentes en todas las evaluaciones de selección
+          </p>
         </div>
 
-        <div className="rounded-lg bg-zinc-950 border border-zinc-800 p-4 max-h-80 overflow-auto">
-          <pre className="text-[11px] font-mono text-zinc-200 whitespace-pre-wrap">
-            {sqlText || '-- Archivo disponible en supabase/schema.sql'}
-          </pre>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="rounded bg-zinc-50 border border-zinc-200 p-4 flex items-start gap-3">
+            <Camera className="w-4 h-4 text-black shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-black">Cámara frontal obligatoria y detección de enfoque</p>
+              <p className="text-zinc-600 mt-1 leading-relaxed">
+                Ninguna postulante puede iniciar o continuar un examen sin permiso de cámara activo. Se registran
+                capturas periódicas, alertas de cámara tapada y desvíos prolongados.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded bg-zinc-50 border border-zinc-200 p-4 flex items-start gap-3">
+            <ShieldAlert className="w-4 h-4 text-black shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-black">Control anti-abandono (Regla de 2 oportunidades)</p>
+              <p className="text-zinc-600 mt-1 leading-relaxed">
+                Al salir de la pestaña o cambiar de aplicación una vez se emite advertencia formal; a la segunda
+                infracción el examen se cierra y envía automáticamente.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded bg-zinc-50 border border-zinc-200 p-4 flex items-start gap-3">
+            <Lock className="w-4 h-4 text-black shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-black">Protección contra copiado y respuestas externas</p>
+              <p className="text-zinc-600 mt-1 leading-relaxed">
+                Selección de enunciados, clic derecho, atajos de copiado y pegado de texto en casos prácticos quedan
+                deshabilitados y registrados en el expediente.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded bg-zinc-50 border border-zinc-200 p-4 flex items-start gap-3">
+            <MessageCircle className="w-4 h-4 text-black shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-black">Invitaciones WhatsApp normalizadas para Ecuador (+593)</p>
+              <p className="text-zinc-600 mt-1 leading-relaxed">
+                Todos los números locales ingresados con 0 inicial se convierten automáticamente al formato
+                internacional +593 para abrir chats directos sin errores.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
     </div>

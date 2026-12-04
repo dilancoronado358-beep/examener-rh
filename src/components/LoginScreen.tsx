@@ -3,10 +3,6 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
-  ClipboardCheck,
-  Copy,
-  Database,
-  Download,
   Eye,
   EyeOff,
   HelpCircle,
@@ -17,7 +13,8 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BRANDING, SUPABASE_CONFIG } from '../config/branding';
+import { BRANDING } from '../config/branding';
+import { formatEcuadorPhoneDisplay } from '../lib/phoneEcuador';
 import {
   adminLogin,
   candidateLogin,
@@ -73,9 +70,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [showForgotModal, setShowForgotModal] = useState(false);
-  const [showSqlModal, setShowSqlModal] = useState(false);
-  const [sqlContent, setSqlContent] = useState<string>('');
-  const [copiedSql, setCopiedSql] = useState(false);
 
   const loadHealthAndPositions = async () => {
     const h = await checkSystemHealth();
@@ -96,26 +90,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   useEffect(() => {
     loadHealthAndPositions();
   }, []);
-
-  const openSqlModal = async () => {
-    setShowSqlModal(true);
-    if (!sqlContent) {
-      try {
-        const res = await fetch('/schema.sql');
-        if (res.ok) setSqlContent(await res.text());
-        else setSqlContent('-- Abre el archivo supabase/schema.sql en la carpeta del proyecto.');
-      } catch {
-        setSqlContent('-- Abre el archivo supabase/schema.sql en la carpeta del proyecto.');
-      }
-    }
-  };
-
-  const handleCopySql = async () => {
-    if (!sqlContent) return;
-    await navigator.clipboard.writeText(sqlContent);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2500);
-  };
 
   const handleAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,7 +141,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         full_name: fullName.trim(),
         document_id: documentId.trim(),
         email: email.trim(),
-        phone: phone.trim(),
+        phone: formatEcuadorPhoneDisplay(phone.trim()),
         city: city.trim() || undefined,
         years_experience: yearsExperience,
       });
@@ -262,29 +236,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </button>
           </div>
 
-          {/* Pending SQL Setup Notice */}
+          {/* Service Status Notice (Only if unavailable) */}
           {health && !health.schemaInstalled && (
             <div className="mb-5 rounded border border-zinc-300 bg-zinc-50 p-3.5 text-xs text-zinc-700">
-              <p className="font-semibold text-zinc-950">Base de datos pendiente de inicialización</p>
+              <p className="font-semibold text-zinc-950">Servicio temporalmente no disponible</p>
               <p className="mt-1 text-zinc-600 leading-relaxed">
-                Ejecute <code className="font-semibold text-zinc-900">supabase/schema.sql</code> en el SQL
-                Editor de Supabase para habilitar el sistema.
+                No fue posible conectar con el servidor corporativo en este momento. Intenta nuevamente o contacta al
+                área de Recursos Humanos.
               </p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={openSqlModal}
-                  className="corp-btn-primary rounded px-3 py-1.5 text-[11px] font-medium inline-flex items-center gap-1.5"
-                >
-                  <Database className="w-3 h-3" />
-                  Ver / Copiar SQL
-                </button>
+              <div className="mt-2.5">
                 <button
                   type="button"
                   onClick={loadHealthAndPositions}
                   className="corp-btn-secondary rounded px-3 py-1.5 text-[11px] font-medium"
                 >
-                  Verificar conexión
+                  Reintentar conexión
                 </button>
               </div>
             </div>
@@ -541,13 +507,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-600 mb-1">
-                        Teléfono / WhatsApp *
+                        Celular / WhatsApp (+593) *
                       </label>
                       <input
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+57 300 000 0000"
+                        placeholder="Ej. 0969930639"
                         className="corp-input w-full rounded px-3 py-2 text-sm"
                       />
                     </div>
@@ -616,18 +582,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-zinc-900" />
                 <span className="text-zinc-700 font-medium">
-                  Base de datos conectada ({health.exams_count} exámenes · {health.questions_count} preguntas)
+                  Plataforma en línea ({health.exams_count} evaluaciones disponibles)
                 </span>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={openSqlModal}
-                className="inline-flex items-center gap-1.5 text-zinc-800 hover:text-black font-medium underline underline-offset-2"
-              >
-                <Database className="w-3.5 h-3.5" />
-                Instalar script SQL en Supabase
-              </button>
+              <span className="text-zinc-500">Verificando estado del servicio...</span>
             )}
           </div>
         </div>
@@ -651,14 +610,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </button>
             </div>
             <p className="text-xs text-zinc-600 leading-relaxed">
-              Las contraseñas administrativas pueden restablecerse desde el módulo de{' '}
-              <strong>Configuración</strong> o ejecutando la siguiente consulta en el{' '}
-              <strong>SQL Editor de Supabase</strong>:
+              Por políticas de seguridad corporativa, el restablecimiento de credenciales administrativas se gestiona
+              exclusivamente a través del Superadministrador de Recursos Humanos o el área de Sistemas.
             </p>
-            <div className="mt-3 rounded bg-zinc-950 p-3 text-[11px] font-mono text-zinc-200 overflow-x-auto">
-              UPDATE public.hr_admins SET password_hash = crypt(&apos;NuevaClave123&apos;, gen_salt(&apos;bf&apos;))
-              WHERE username = &apos;Dilan1901&apos;;
-            </div>
             <div className="mt-5 flex justify-end">
               <button
                 type="button"
@@ -666,79 +620,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 className="corp-btn-primary rounded px-5 py-2 text-xs font-medium"
               >
                 Entendido
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Supabase SQL Modal */}
-      {showSqlModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="corp-card max-w-3xl w-full max-h-[85vh] flex flex-col rounded-md overflow-hidden shadow-xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-white">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-950 flex items-center gap-2">
-                  <Database className="w-4 h-4" />
-                  Script SQL de Instalación para Supabase
-                </h2>
-                <p className="text-xs text-zinc-500 mt-0.5 font-mono">{SUPABASE_CONFIG.url}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSqlModal(false)}
-                className="text-zinc-400 hover:text-black"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="px-6 py-3.5 bg-zinc-50 border-b border-zinc-200 text-xs text-zinc-700 space-y-1">
-              <p>
-                <strong>1.</strong> Ingrese a Supabase → <strong>SQL Editor</strong> → <strong>New query</strong>.
-              </p>
-              <p>
-                <strong>2.</strong> Copie el script completo y haga clic en <strong>RUN</strong>.
-              </p>
-              <p>
-                <strong>3.</strong> Recargue esta página e ingrese con el usuario <code>Dilan1901</code>.
-              </p>
-            </div>
-
-            <div className="flex-1 overflow-auto p-4 bg-zinc-950">
-              <pre className="text-[11px] leading-relaxed font-mono text-zinc-200 whitespace-pre-wrap">
-                {sqlContent || 'Cargando script SQL...'}
-              </pre>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-zinc-200 bg-white">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="corp-btn-primary rounded px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5"
-                >
-                  {copiedSql ? <ClipboardCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  {copiedSql ? 'SQL Copiado' : 'Copiar SQL completo'}
-                </button>
-                <a
-                  href="/schema.sql"
-                  download="supabase-rrhh-schema.sql"
-                  className="corp-btn-secondary rounded px-4 py-2 text-xs font-medium inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-4 h-4" />
-                  Descargar .sql
-                </a>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await loadHealthAndPositions();
-                  setShowSqlModal(false);
-                }}
-                className="corp-btn-secondary rounded px-4 py-2 text-xs font-medium"
-              >
-                Verificar conexión
               </button>
             </div>
           </div>

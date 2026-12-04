@@ -205,8 +205,9 @@ export const CandidateDashboard: React.FC<CandidateDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-zinc-900 shrink-0" />
                 <span>
-                  <strong className="text-zinc-950">Supervisión estricta:</strong> No cambies de pestaña ni de
-                  aplicación durante un examen (1.ª salida = alerta última oportunidad; 2.ª salida = cierre automático).
+                  <strong className="text-zinc-950">Requisito obligatorio:</strong> Debes conceder permiso y mantener
+                  tu <strong>cámara encendida</strong> durante toda la prueba sin cambiar de pestaña ni aplicación (sin
+                  cámara activa no podrás iniciar ni continuar).
                 </span>
               </div>
               <div className="flex items-center gap-2 text-zinc-500">

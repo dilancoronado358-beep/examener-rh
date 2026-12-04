@@ -1633,10 +1633,6 @@ fs.mkdirSync(outDir, { recursive: true });
 const outSqlPath = path.join(outDir, 'schema.sql');
 fs.writeFileSync(outSqlPath, fullSql, 'utf8');
 
-const publicDir = path.join(rootDir, 'public');
-fs.mkdirSync(publicDir, { recursive: true });
-fs.writeFileSync(path.join(publicDir, 'schema.sql'), fullSql, 'utf8');
-
 console.log(
-  `Generated supabase/schema.sql and public/schema.sql! Exams: ${SEED_EXAMS.length}, Questions: ${totalQuestions}, Bytes: ${Buffer.byteLength(fullSql, 'utf8')}`
+  `Generated supabase/schema.sql! Exams: ${SEED_EXAMS.length}, Questions: ${totalQuestions}, Bytes: ${Buffer.byteLength(fullSql, 'utf8')}`
 );

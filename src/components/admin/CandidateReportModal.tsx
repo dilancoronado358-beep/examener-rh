@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   Brain,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -117,6 +118,57 @@ export const CandidateReportModal: React.FC<CandidateReportModalProps> = ({
     return m;
   }, [attempts]);
 
+  const cameraOverview = useMemo(() => {
+    let focusSum = 0;
+    let focusCount = 0;
+    let absentEvents = 0;
+    let phoneEvents = 0;
+    let blockedEvents = 0;
+    let multiFaceEvents = 0;
+    let totalCopyAttempts = 0;
+    const snapshots: Array<{
+      examTitle: string;
+      timestamp: string;
+      reason: string;
+      data_url: string;
+      note?: string;
+    }> = [];
+
+    for (const att of attempts) {
+      totalCopyAttempts += att.copy_attempts || 0;
+      const proc = att.interpretation?.proctoring;
+      if (!proc) continue;
+      focusSum += proc.focus_percentage;
+      focusCount += 1;
+      absentEvents += proc.face_absent_events || 0;
+      phoneEvents += proc.phone_detected_events || 0;
+      blockedEvents += proc.camera_blocked_events || 0;
+      multiFaceEvents += proc.multiple_faces_events || 0;
+
+      const exTitle = exams.find((e) => e.id === att.exam_id)?.short_title || 'Examen';
+      for (const snap of proc.snapshots || []) {
+        snapshots.push({
+          examTitle: exTitle,
+          timestamp: snap.timestamp,
+          reason: snap.reason,
+          data_url: snap.data_url,
+          note: snap.note,
+        });
+      }
+    }
+
+    return {
+      hasCameraData: focusCount > 0,
+      avgFocus: focusCount > 0 ? Math.round(focusSum / focusCount) : null,
+      absentEvents,
+      phoneEvents,
+      blockedEvents,
+      multiFaceEvents,
+      totalCopyAttempts,
+      snapshots,
+    };
+  }, [attempts, exams]);
+
   const recMeta =
     RECOMMENDATION_LABELS[diagnostic.recommendation] || RECOMMENDATION_LABELS.pendiente;
 
@@ -131,7 +183,7 @@ export const CandidateReportModal: React.FC<CandidateReportModalProps> = ({
         recommendation: diagnostic.recommendation,
       });
       await onDataChanged();
-      setMetaSavedMsg('Cambios guardados en Supabase');
+      setMetaSavedMsg('Cambios guardados correctamente');
       setTimeout(() => setMetaSavedMsg(null), 2500);
     } finally {
       setSavingMeta(false);
@@ -348,6 +400,108 @@ export const CandidateReportModal: React.FC<CandidateReportModalProps> = ({
                   <li key={i}>{al}</li>
                 ))}
               </ul>
+            </section>
+          )}
+
+          {/* Camera Proctoring Telemetry & Verification Snapshots */}
+          {cameraOverview.hasCameraData && (
+            <section className="corp-card print-surface rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-200">
+                <h4 className="text-sm font-semibold text-black flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-black" />
+                  Supervisión por Cámara y Verificación de Enfoque
+                </h4>
+                <span
+                  className={`rounded px-2.5 py-0.5 text-xs font-semibold border tabular-nums ${
+                    (cameraOverview.avgFocus ?? 100) >= 80
+                      ? 'bg-zinc-950 text-white border-zinc-950'
+                      : 'bg-red-50 text-red-900 border-red-200'
+                  }`}
+                >
+                  Enfoque promedio: {cameraOverview.avgFocus}%
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div
+                  className={`rounded border p-3 ${
+                    cameraOverview.phoneEvents > 0
+                      ? 'bg-red-50 border-red-200'
+                      : 'bg-zinc-50 border-zinc-200'
+                  }`}
+                >
+                  <p className="text-zinc-500 text-[11px]">Celulares detectados</p>
+                  <p
+                    className={`text-lg font-bold tabular-nums mt-0.5 ${
+                      cameraOverview.phoneEvents > 0 ? 'text-red-700' : 'text-black'
+                    }`}
+                  >
+                    {cameraOverview.phoneEvents}
+                  </p>
+                </div>
+                <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
+                  <p className="text-zinc-500 text-[11px]">Rostro cubierto / ausente</p>
+                  <p className="text-lg font-bold text-black tabular-nums mt-0.5">
+                    {cameraOverview.absentEvents}
+                  </p>
+                </div>
+                <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
+                  <p className="text-zinc-500 text-[11px]">Cámara tapada</p>
+                  <p className="text-lg font-bold text-black tabular-nums mt-0.5">
+                    {cameraOverview.blockedEvents}
+                  </p>
+                </div>
+                <div className="rounded bg-zinc-50 border border-zinc-200 p-3">
+                  <p className="text-zinc-500 text-[11px]">Múltiples personas</p>
+                  <p className="text-lg font-bold text-black tabular-nums mt-0.5">
+                    {cameraOverview.multiFaceEvents}
+                  </p>
+                </div>
+                <div className="rounded bg-zinc-50 border border-zinc-200 p-3 col-span-2 sm:col-span-1">
+                  <p className="text-zinc-500 text-[11px]">Copiar / pegar</p>
+                  <p className="text-lg font-bold text-black tabular-nums mt-0.5">
+                    {cameraOverview.totalCopyAttempts}
+                  </p>
+                </div>
+              </div>
+
+              {cameraOverview.snapshots.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold text-zinc-700 mb-2.5">
+                    Capturas de verificación registradas ({cameraOverview.snapshots.length})
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                    {cameraOverview.snapshots.map((snap, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded border border-zinc-200 overflow-hidden bg-white"
+                      >
+                        <img
+                          src={snap.data_url}
+                          alt={`Captura ${snap.reason}`}
+                          className="w-full aspect-[4/3] object-cover bg-zinc-950"
+                        />
+                        <div className="p-2 text-[10px] space-y-0.5">
+                          <p className="font-semibold text-black truncate">{snap.examTitle}</p>
+                          <p
+                            className={`uppercase tracking-wider font-medium ${
+                              snap.reason.includes('alerta') ||
+                              snap.reason === 'camara_tapada' ||
+                              snap.reason === 'multiples_rostros' ||
+                              snap.reason === 'celular_detectado' ||
+                              snap.reason === 'rostro_cubierto'
+                                ? 'text-red-700 font-bold'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            {snap.reason.replace(/_/g, ' ')}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
 

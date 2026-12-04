@@ -30,7 +30,7 @@ const NAV_ITEMS: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> =
   { id: 'postulantes', label: 'Postulantes y Resultados', icon: <Users className="w-4 h-4" /> },
   { id: 'examenes', label: 'Banco de Exámenes', icon: <ClipboardList className="w-4 h-4" /> },
   { id: 'vacantes', label: 'Vacantes y Puestos', icon: <Briefcase className="w-4 h-4" /> },
-  { id: 'configuracion', label: 'Configuración y SQL', icon: <Settings className="w-4 h-4" /> },
+  { id: 'configuracion', label: 'Configuración', icon: <Settings className="w-4 h-4" /> },
 ];
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({

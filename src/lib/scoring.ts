@@ -432,6 +432,7 @@ export function buildDiagnosticReport(dossier: CandidateFullDossier): Diagnostic
   let totalTabSwitches = 0;
   let totalCopyAttempts = 0;
   let proctorTerminatedCount = 0;
+  let totalPhoneDetections = 0;
   let totalDurationSeconds = 0;
 
   const strengths: string[] = [];
@@ -464,12 +465,42 @@ export function buildDiagnosticReport(dossier: CandidateFullDossier): Diagnostic
       if ((attempt.tab_switches || 0) >= 2) {
         proctorTerminatedCount += 1;
         alerts.push(
-          `Cierre automático por salida reiterada en "${exam.short_title}" (${attempt.tab_switches} salidas de pantalla — posible uso de IA o fuentes externas).`
+          `Cierre automático por infracción reiterada en "${exam.short_title}" (${attempt.tab_switches} incidentes — salida de ventana, cámara bloqueada o desvío prolongado).`
         );
       } else if ((attempt.tab_switches || 0) === 1) {
         alerts.push(
-          `Advertencia de supervisión en "${exam.short_title}": se registró 1 salida de pestaña/ventana.`
+          `Advertencia de supervisión en "${exam.short_title}": se registró 1 incidente (salida de pantalla o pérdida de enfoque).`
         );
+      }
+
+      const proc = attempt.interpretation?.proctoring;
+      if (proc) {
+        if ((proc.phone_detected_events || 0) > 0) {
+          totalPhoneDetections += proc.phone_detected_events || 0;
+          alerts.push(
+            `¡Teléfono celular detectado en cámara (${proc.phone_detected_events} vez/veces) durante "${exam.short_title}"!`
+          );
+        }
+        if (proc.camera_blocked_events > 0) {
+          alerts.push(
+            `Cámara tapada o bloqueada detectada (${proc.camera_blocked_events} vez/veces) en "${exam.short_title}".`
+          );
+        }
+        if (proc.multiple_faces_events > 0) {
+          alerts.push(
+            `Presencia de más de una persona en cámara (${proc.multiple_faces_events} detección/es) en "${exam.short_title}".`
+          );
+        }
+        if (proc.face_absent_events >= 2) {
+          alerts.push(
+            `Rostro cubierto o ausente de cámara (${proc.face_absent_events} evento(s)) en "${exam.short_title}".`
+          );
+        }
+        if (proc.focus_percentage < 75 && proc.total_checks >= 5) {
+          alerts.push(
+            `Bajo nivel de enfoque frente a la cámara (${proc.focus_percentage}%) en "${exam.short_title}".`
+          );
+        }
       }
 
       if (attempt.percentage >= 80) {
@@ -571,19 +602,27 @@ export function buildDiagnosticReport(dossier: CandidateFullDossier): Diagnostic
   let recommendation: RecommendationLevel = 'pendiente';
   if (completedCount === 0) {
     recommendation = 'pendiente';
-  } else if (ethicsRedFlags >= 2 || (ethicsScore !== null && ethicsScore < 55) || proctorTerminatedCount >= 2) {
+  } else if (
+    ethicsRedFlags >= 2 ||
+    (ethicsScore !== null && ethicsScore < 55) ||
+    proctorTerminatedCount >= 2 ||
+    totalPhoneDetections >= 2
+  ) {
     recommendation = 'no_recomendada';
   } else if (
     overallScore >= 82 &&
     completedCount >= Math.ceil(exams.length * 0.6) &&
     ethicsRedFlags === 0 &&
-    proctorTerminatedCount === 0
+    proctorTerminatedCount === 0 &&
+    totalPhoneDetections === 0
   ) {
     recommendation =
       sincerityScore !== null && sincerityScore < 45 ? 'recomendada_con_reservas' : 'altamente_recomendada';
   } else if (overallScore >= (position.passing_score || 70)) {
     recommendation =
-      ethicsRedFlags > 0 || proctorTerminatedCount > 0 ? 'recomendada_con_reservas' : 'recomendada';
+      ethicsRedFlags > 0 || proctorTerminatedCount > 0 || totalPhoneDetections > 0
+        ? 'recomendada_con_reservas'
+        : 'recomendada';
   } else if (overallScore >= 58) {
     recommendation = 'recomendada_con_reservas';
   } else {

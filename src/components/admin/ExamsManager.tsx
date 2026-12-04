@@ -387,134 +387,140 @@ export const ExamsManager: React.FC<ExamsManagerProps> = ({ token, exams, onData
         )}
       </div>
 
-      {/* Exam Modal */}
+      {/* Exam Modal (Fixed Header + Scrollable Body + Fixed Footer) */}
       {examModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
-          <div className="corp-card max-w-lg w-full rounded-xl p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-200 mb-4">
-              <h3 className="text-sm font-semibold text-zinc-950">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-5">
+          <div className="corp-card max-w-lg w-full max-h-[90vh] flex flex-col rounded-md shadow-2xl overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-200 bg-white">
+              <h3 className="text-sm font-semibold text-black">
                 {examModal.id ? 'Editar Examen' : 'Crear Nuevo Examen'}
               </h3>
-              <button type="button" onClick={() => setExamModal(null)} className="text-zinc-400 hover:text-zinc-950">
+              <button
+                type="button"
+                onClick={() => setExamModal(null)}
+                className="p-1 rounded text-zinc-400 hover:text-black hover:bg-zinc-100"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveExam} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Título completo *</label>
-                <input
-                  type="text"
-                  required
-                  value={examModal.title || ''}
-                  onChange={(e) => setExamModal({ ...examModal, title: e.target.value })}
-                  className="corp-input w-full rounded-lg px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleSaveExam} className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 overflow-y-auto min-h-0 px-5 sm:px-6 py-4 space-y-3.5">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Nombre corto *</label>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Título completo *</label>
                   <input
                     type="text"
                     required
-                    value={examModal.short_title || ''}
-                    onChange={(e) => setExamModal({ ...examModal, short_title: e.target.value })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-sm"
+                    value={examModal.title || ''}
+                    onChange={(e) => setExamModal({ ...examModal, title: e.target.value })}
+                    className="corp-input w-full rounded px-3 py-2 text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Categoría</label>
-                  <select
-                    value={examModal.category || 'ventas'}
-                    onChange={(e) => setExamModal({ ...examModal, category: e.target.value as ExamCategory })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-sm"
-                  >
-                    {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Nombre corto *</label>
+                    <input
+                      type="text"
+                      required
+                      value={examModal.short_title || ''}
+                      onChange={(e) => setExamModal({ ...examModal, short_title: e.target.value })}
+                      className="corp-input w-full rounded px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Categoría</label>
+                    <select
+                      value={examModal.category || 'ventas'}
+                      onChange={(e) => setExamModal({ ...examModal, category: e.target.value as ExamCategory })}
+                      className="corp-input w-full rounded px-3 py-2 text-sm"
+                    >
+                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Descripción</label>
-                <textarea
-                  rows={2}
-                  value={examModal.description || ''}
-                  onChange={(e) => setExamModal({ ...examModal, description: e.target.value })}
-                  className="corp-input w-full rounded-lg p-3 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Instrucciones</label>
-                <textarea
-                  rows={2}
-                  value={examModal.instructions || ''}
-                  onChange={(e) => setExamModal({ ...examModal, instructions: e.target.value })}
-                  className="corp-input w-full rounded-lg p-3 text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Minutos</label>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Descripción</label>
+                  <textarea
+                    rows={2}
+                    value={examModal.description || ''}
+                    onChange={(e) => setExamModal({ ...examModal, description: e.target.value })}
+                    className="corp-input w-full rounded p-2.5 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Instrucciones</label>
+                  <textarea
+                    rows={2}
+                    value={examModal.instructions || ''}
+                    onChange={(e) => setExamModal({ ...examModal, instructions: e.target.value })}
+                    className="corp-input w-full rounded p-2.5 text-xs"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Minutos</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={examModal.duration_minutes || 15}
+                      onChange={(e) => setExamModal({ ...examModal, duration_minutes: Number(e.target.value) })}
+                      className="corp-input w-full rounded px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Peso (%)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={examModal.default_weight || 10}
+                      onChange={(e) => setExamModal({ ...examModal, default_weight: Number(e.target.value) })}
+                      className="corp-input w-full rounded px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Aprobación (%)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={examModal.passing_score || 70}
+                      onChange={(e) => setExamModal({ ...examModal, passing_score: Number(e.target.value) })}
+                      className="corp-input w-full rounded px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-zinc-700 pt-1">
                   <input
-                    type="number"
-                    min={1}
-                    value={examModal.duration_minutes || 15}
-                    onChange={(e) => setExamModal({ ...examModal, duration_minutes: Number(e.target.value) })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-sm"
+                    type="checkbox"
+                    checked={examModal.is_active !== false}
+                    onChange={(e) => setExamModal({ ...examModal, is_active: e.target.checked })}
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Peso (%)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={examModal.default_weight || 10}
-                    onChange={(e) => setExamModal({ ...examModal, default_weight: Number(e.target.value) })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Aprobación (%)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={examModal.passing_score || 70}
-                    onChange={(e) => setExamModal({ ...examModal, passing_score: Number(e.target.value) })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-sm"
-                  />
-                </div>
+                  Examen activo y disponible para vacantes
+                </label>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-zinc-700 pt-1">
-                <input
-                  type="checkbox"
-                  checked={examModal.is_active !== false}
-                  onChange={(e) => setExamModal({ ...examModal, is_active: e.target.checked })}
-                />
-                Examen activo y disponible para vacantes
-              </label>
-
-              <div className="pt-3 flex justify-end gap-2">
+              <div className="shrink-0 flex justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-zinc-200 bg-zinc-50">
                 <button
                   type="button"
                   onClick={() => setExamModal(null)}
-                  className="corp-btn-secondary rounded-lg px-4 py-2 text-xs font-medium"
+                  className="corp-btn-secondary rounded px-4 py-2 text-xs font-medium"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={savingExam}
-                  className="corp-btn-primary inline-flex items-center gap-2 rounded-lg px-5 py-2 text-xs font-semibold"
+                  className="corp-btn-primary inline-flex items-center gap-2 rounded px-5 py-2 text-xs font-semibold"
                 >
                   {savingExam ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                   Guardar Examen
@@ -525,183 +531,185 @@ export const ExamsManager: React.FC<ExamsManagerProps> = ({ token, exams, onData
         </div>
       )}
 
-      {/* Question Modal */}
+      {/* Question Modal (Fixed Header + Scrollable Body + Fixed Footer) */}
       {questionModal && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs overflow-y-auto p-4 flex items-center justify-center">
-          <div className="corp-card max-w-2xl w-full rounded-xl p-6 my-6">
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-200 mb-4">
-              <h3 className="text-sm font-semibold text-zinc-950">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="corp-card max-w-2xl w-full max-h-[90vh] flex flex-col rounded-md shadow-2xl overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-200 bg-white">
+              <h3 className="text-sm font-semibold text-black">
                 {questionModal.id ? 'Editar Pregunta' : 'Nueva Pregunta'}
               </h3>
               <button
                 type="button"
                 onClick={() => setQuestionModal(null)}
-                className="text-zinc-400 hover:text-zinc-950"
+                className="p-1 rounded text-zinc-400 hover:text-black hover:bg-zinc-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveQuestion} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Tipo de pregunta</label>
-                  <select
-                    value={questionModal.question_type || 'situational'}
-                    onChange={(e) => {
-                      const nextType = e.target.value as QuestionType;
-                      setQuestionModal({
-                        ...questionModal,
-                        question_type: nextType,
-                        options:
-                          nextType === 'likert'
-                            ? DEFAULT_LIKERT_OPTIONS
-                            : nextType === 'open_text'
-                            ? []
-                            : questionModal.options && questionModal.options.length > 0
-                            ? questionModal.options
-                            : [
-                                { id: 'a', label: 'A', text: '', score: 4 },
-                                { id: 'b', label: 'B', text: '', score: 2 },
-                                { id: 'c', label: 'C', text: '', score: 1 },
-                                { id: 'd', label: 'D', text: '', score: 0 },
-                              ],
-                      });
-                    }}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-xs"
-                  >
-                    {Object.entries(QUESTION_TYPE_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Dimensión / Rasgo</label>
-                  <input
-                    type="text"
-                    value={questionModal.dimension || ''}
-                    onChange={(e) => setQuestionModal({ ...questionModal, dimension: e.target.value })}
-                    placeholder="Ej. Manejo de Objeciones"
-                    className="corp-input w-full rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">Puntaje máximo</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={questionModal.points || 1}
-                    onChange={(e) => setQuestionModal({ ...questionModal, points: Number(e.target.value) })}
-                    className="corp-input w-full rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Enunciado de la pregunta *</label>
-                <textarea
-                  rows={3}
-                  required
-                  value={questionModal.prompt || ''}
-                  onChange={(e) => setQuestionModal({ ...questionModal, prompt: e.target.value })}
-                  className="corp-input w-full rounded-lg p-3 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">
-                  Contexto o tabla adicional (opcional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={questionModal.context || ''}
-                  onChange={(e) => setQuestionModal({ ...questionModal, context: e.target.value })}
-                  className="corp-input w-full rounded-lg p-3 text-xs"
-                />
-              </div>
-
-              {questionModal.question_type === 'likert' && (
-                <label className="inline-flex items-center gap-2 text-xs text-zinc-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(questionModal.reverse_scored)}
-                    onChange={(e) =>
-                      setQuestionModal({ ...questionModal, reverse_scored: e.target.checked })
-                    }
-                  />
-                  Puntuación inversa
-                </label>
-              )}
-
-              {(questionModal.question_type === 'multiple_choice' ||
-                questionModal.question_type === 'situational' ||
-                questionModal.question_type === 'disc_choice') && (
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold text-zinc-900">Opciones de respuesta</p>
-                  {(questionModal.options || []).map((opt, idx) => (
-                    <div
-                      key={opt.id || idx}
-                      className="grid grid-cols-12 gap-2 items-center rounded-lg bg-zinc-50 border border-zinc-200 p-2"
+            <form onSubmit={handleSaveQuestion} className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 overflow-y-auto min-h-0 px-5 sm:px-6 py-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Tipo de pregunta</label>
+                    <select
+                      value={questionModal.question_type || 'situational'}
+                      onChange={(e) => {
+                        const nextType = e.target.value as QuestionType;
+                        setQuestionModal({
+                          ...questionModal,
+                          question_type: nextType,
+                          options:
+                            nextType === 'likert'
+                              ? DEFAULT_LIKERT_OPTIONS
+                              : nextType === 'open_text'
+                              ? []
+                              : questionModal.options && questionModal.options.length > 0
+                              ? questionModal.options
+                              : [
+                                  { id: 'a', label: 'A', text: '', score: 4 },
+                                  { id: 'b', label: 'B', text: '', score: 2 },
+                                  { id: 'c', label: 'C', text: '', score: 1 },
+                                  { id: 'd', label: 'D', text: '', score: 0 },
+                                ],
+                        });
+                      }}
+                      className="corp-input w-full rounded px-3 py-2 text-xs"
                     >
-                      <span className="col-span-1 text-center text-xs font-bold text-zinc-900">
-                        {opt.label}
-                      </span>
-                      <input
-                        type="text"
-                        value={opt.text}
-                        onChange={(e) => {
-                          const next = [...(questionModal.options || [])];
-                          next[idx] = { ...opt, text: e.target.value };
-                          setQuestionModal({ ...questionModal, options: next });
-                        }}
-                        placeholder="Texto de la opción..."
-                        className="col-span-7 corp-input rounded-md px-2.5 py-1.5 text-xs"
-                      />
-                      <input
-                        type="number"
-                        value={opt.score}
-                        onChange={(e) => {
-                          const next = [...(questionModal.options || [])];
-                          const val = Number(e.target.value);
-                          next[idx] = { ...opt, score: val, is_correct: val > 0 };
-                          setQuestionModal({ ...questionModal, options: next });
-                        }}
-                        title="Puntaje de esta opción"
-                        className="col-span-2 corp-input rounded-md px-2 py-1.5 text-xs text-center"
-                      />
-                      <label className="col-span-2 flex items-center justify-center gap-1 text-[10px] text-red-700 font-medium">
+                      {Object.entries(QUESTION_TYPE_LABELS).map(([k, v]) => (
+                        <option key={k} value={k}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Dimensión / Rasgo</label>
+                    <input
+                      type="text"
+                      value={questionModal.dimension || ''}
+                      onChange={(e) => setQuestionModal({ ...questionModal, dimension: e.target.value })}
+                      placeholder="Ej. Manejo de Objeciones"
+                      className="corp-input w-full rounded px-3 py-2 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">Puntaje máximo</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={questionModal.points || 1}
+                      onChange={(e) => setQuestionModal({ ...questionModal, points: Number(e.target.value) })}
+                      className="corp-input w-full rounded px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">Enunciado de la pregunta *</label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={questionModal.prompt || ''}
+                    onChange={(e) => setQuestionModal({ ...questionModal, prompt: e.target.value })}
+                    className="corp-input w-full rounded p-2.5 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    Contexto o tabla adicional (opcional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={questionModal.context || ''}
+                    onChange={(e) => setQuestionModal({ ...questionModal, context: e.target.value })}
+                    className="corp-input w-full rounded p-2.5 text-xs"
+                  />
+                </div>
+
+                {questionModal.question_type === 'likert' && (
+                  <label className="inline-flex items-center gap-2 text-xs text-zinc-700">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(questionModal.reverse_scored)}
+                      onChange={(e) =>
+                        setQuestionModal({ ...questionModal, reverse_scored: e.target.checked })
+                      }
+                    />
+                    Puntuación inversa
+                  </label>
+                )}
+
+                {(questionModal.question_type === 'multiple_choice' ||
+                  questionModal.question_type === 'situational' ||
+                  questionModal.question_type === 'disc_choice') && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-zinc-900">Opciones de respuesta</p>
+                    {(questionModal.options || []).map((opt, idx) => (
+                      <div
+                        key={opt.id || idx}
+                        className="grid grid-cols-12 gap-2 items-center rounded bg-zinc-50 border border-zinc-200 p-2"
+                      >
+                        <span className="col-span-1 text-center text-xs font-bold text-zinc-900">
+                          {opt.label}
+                        </span>
                         <input
-                          type="checkbox"
-                          checked={Boolean(opt.red_flag)}
+                          type="text"
+                          value={opt.text}
                           onChange={(e) => {
                             const next = [...(questionModal.options || [])];
-                            next[idx] = { ...opt, red_flag: e.target.checked };
+                            next[idx] = { ...opt, text: e.target.value };
                             setQuestionModal({ ...questionModal, options: next });
                           }}
+                          placeholder="Texto de la opción..."
+                          className="col-span-7 corp-input rounded px-2.5 py-1.5 text-xs"
                         />
-                        Alerta
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              )}
+                        <input
+                          type="number"
+                          value={opt.score}
+                          onChange={(e) => {
+                            const next = [...(questionModal.options || [])];
+                            const val = Number(e.target.value);
+                            next[idx] = { ...opt, score: val, is_correct: val > 0 };
+                            setQuestionModal({ ...questionModal, options: next });
+                          }}
+                          title="Puntaje de esta opción"
+                          className="col-span-2 corp-input rounded px-2 py-1.5 text-xs text-center"
+                        />
+                        <label className="col-span-2 flex items-center justify-center gap-1 text-[10px] text-red-700 font-medium">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(opt.red_flag)}
+                            onChange={(e) => {
+                              const next = [...(questionModal.options || [])];
+                              next[idx] = { ...opt, red_flag: e.target.checked };
+                              setQuestionModal({ ...questionModal, options: next });
+                            }}
+                          />
+                          Alerta
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-              <div className="pt-3 flex justify-end gap-2">
+              <div className="shrink-0 flex justify-end gap-2 px-5 sm:px-6 py-3.5 border-t border-zinc-200 bg-zinc-50">
                 <button
                   type="button"
                   onClick={() => setQuestionModal(null)}
-                  className="corp-btn-secondary rounded-lg px-4 py-2 text-xs font-medium"
+                  className="corp-btn-secondary rounded px-4 py-2 text-xs font-medium"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={savingQuestion}
-                  className="corp-btn-primary inline-flex items-center gap-2 rounded-lg px-5 py-2 text-xs font-semibold"
+                  className="corp-btn-primary inline-flex items-center gap-2 rounded px-5 py-2 text-xs font-semibold"
                 >
                   {savingQuestion ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

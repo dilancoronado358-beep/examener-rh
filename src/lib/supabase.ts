@@ -59,7 +59,7 @@ export function clearCandidateCode(): void {
 }
 
 function formatSupabaseError(error: { message?: string; code?: string; details?: string } | null): Error {
-  if (!error) return new Error('Error desconocido de comunicación con Supabase');
+  if (!error) return new Error('Error de comunicación con el servidor corporativo.');
   const msg = error.message || '';
   if (
     error.code === 'PGRST202' ||
@@ -68,15 +68,15 @@ function formatSupabaseError(error: { message?: string; code?: string; details?:
     msg.includes('does not exist')
   ) {
     return new Error(
-      'Las tablas y funciones SQL aún no están instaladas en Supabase. Ejecuta el archivo supabase/schema.sql en el SQL Editor de tu proyecto.'
+      'El servicio de evaluaciones se encuentra en mantenimiento temporal. Contacta al administrador.'
     );
   }
   if (msg.toLowerCase().includes('failed to fetch') || msg.toLowerCase().includes('network')) {
     return new Error(
-      'No se pudo conectar con Supabase. Verifica tu conexión a internet o las credenciales en .env.'
+      'No se pudo conectar con el servidor. Verifica tu conexión a internet e intenta nuevamente.'
     );
   }
-  return new Error(msg || 'Error en la operación de base de datos');
+  return new Error(msg || 'Error en la operación solicitada.');
 }
 
 export interface SystemHealth {
@@ -115,7 +115,7 @@ export async function checkSystemHealth(): Promise<SystemHealth> {
     return {
       connected: false,
       schemaInstalled: false,
-      error: err instanceof Error ? err.message : 'Error de conexión con Supabase',
+      error: err instanceof Error ? err.message : 'Error de conexión con el servidor',
     };
   }
 }

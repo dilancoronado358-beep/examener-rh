@@ -24,6 +24,10 @@ import {
   Tooltip,
 } from 'recharts';
 import { buildDiagnosticReport } from '../../lib/scoring';
+import {
+  buildEcuadorWhatsAppUrl,
+  formatEcuadorPhoneDisplay,
+} from '../../lib/phoneEcuador';
 import { RECOMMENDATION_LABELS, STATUS_LABELS } from '../../lib/seedData';
 import { adminCreateCandidate, adminDeleteCandidate } from '../../lib/supabase';
 import type { Candidate, Exam, ExamAttempt, Position } from '../../types';
@@ -98,9 +102,8 @@ export const CandidatesManager: React.FC<CandidatesManagerProps> = ({
   const buildWhatsAppLink = (cand: Candidate) => {
     const url = buildCandidateDirectUrl(cand.access_code);
     const posTitle = cand.position_title || 'Asesora Comercial';
-    const message = `Hola ${cand.full_name}, gracias por postular al puesto de ${posTitle}. Te compartimos tu enlace para realizar las evaluaciones de Recursos Humanos:\n\nEnlace: ${url}\nCódigo de acceso: ${cand.access_code}\nDocumento registrado: ${cand.document_id}\n\nTe recomendamos ubicarte en un lugar tranquilo con buena conexión. ¡Mucho éxito!`;
-    const cleanPhone = (cand.phone || '').replace(/[^\d]/g, '');
-    return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+    const message = `Hola ${cand.full_name}, gracias por postular al puesto de ${posTitle}. Te compartimos tu enlace para realizar las evaluaciones de Recursos Humanos:\n\nEnlace: ${url}\nCódigo de acceso: ${cand.access_code}\nCédula registrada: ${cand.document_id}\n\nRecuerda habilitar tu cámara frontal y realizarlo en un lugar tranquilo sin salir de la pantalla. ¡Mucho éxito!`;
+    return buildEcuadorWhatsAppUrl(cand.phone || '', message);
   };
 
   const handleCopyInvite = async (cand: Candidate) => {
@@ -125,7 +128,7 @@ export const CandidatesManager: React.FC<CandidatesManagerProps> = ({
         full_name: invFullName.trim(),
         document_id: invDocId.trim(),
         email: invEmail.trim(),
-        phone: invPhone.trim(),
+        phone: invPhone.trim() ? formatEcuadorPhoneDisplay(invPhone.trim()) : '',
         city: invCity.trim(),
         years_experience: invExp,
       });
@@ -588,23 +591,25 @@ export const CandidatesManager: React.FC<CandidatesManagerProps> = ({
         )}
       </div>
 
-      {/* Invite Candidate Modal */}
+      {/* Invite Candidate Modal (Fixed Header + Scrollable Body) */}
       {inviteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
-          <div className="corp-card max-w-lg w-full rounded-xl p-6">
-            <div className="flex items-center justify-between pb-4 border-b border-zinc-200 mb-4">
-              <h3 className="text-sm font-semibold text-zinc-950 flex items-center gap-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-5">
+          <div className="corp-card max-w-lg w-full max-h-[90vh] flex flex-col rounded-md shadow-2xl overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-200 bg-white">
+              <h3 className="text-sm font-semibold text-black flex items-center gap-2">
                 <UserPlus className="w-4 h-4" />
                 Invitar Nueva Postulante
               </h3>
               <button
                 type="button"
                 onClick={() => onSetInviteModalOpen(false)}
-                className="text-zinc-400 hover:text-zinc-950"
+                className="p-1 rounded text-zinc-400 hover:text-black hover:bg-zinc-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            <div className="flex-1 overflow-y-auto min-h-0 px-5 sm:px-6 py-4">
 
             {createdCandidate ? (
               <div className="space-y-4">
@@ -711,14 +716,21 @@ export const CandidatesManager: React.FC<CandidatesManagerProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-700 mb-1">WhatsApp / Teléfono</label>
+                    <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      WhatsApp / Celular (Ecuador +593)
+                    </label>
                     <input
                       type="tel"
                       value={invPhone}
                       onChange={(e) => setInvPhone(e.target.value)}
-                      placeholder="Ej. 573001234567"
+                      placeholder="Ej. 0969930639"
                       className="corp-input w-full rounded-lg px-3 py-2 text-sm"
                     />
+                    {invPhone.trim() && (
+                      <p className="mt-1 text-[10px] text-zinc-500 font-mono">
+                        WhatsApp: {formatEcuadorPhoneDisplay(invPhone)}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -768,6 +780,7 @@ export const CandidatesManager: React.FC<CandidatesManagerProps> = ({
                 </div>
               </form>
             )}
+            </div>
           </div>
         </div>
       )}

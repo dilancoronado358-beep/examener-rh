@@ -159,6 +159,35 @@ export interface ExamAnswerRecord extends ExamAnswerInput {
   answered_at?: string;
 }
 
+export interface ProctoringSnapshotRecord {
+  timestamp: string;
+  reason:
+    | 'inicio'
+    | 'periodica'
+    | 'alerta_enfoque'
+    | 'alerta_salida'
+    | 'multiples_rostros'
+    | 'camara_tapada'
+    | 'celular_detectado'
+    | 'rostro_cubierto';
+  data_url: string;
+  note?: string;
+}
+
+export interface ExamProctoringRecord {
+  camera_enabled: boolean;
+  ai_vision_active?: boolean;
+  focus_percentage: number;
+  total_checks: number;
+  focused_checks: number;
+  face_absent_events: number;
+  phone_detected_events?: number;
+  multiple_faces_events: number;
+  camera_blocked_events: number;
+  terminated_reason?: string | null;
+  snapshots: ProctoringSnapshotRecord[];
+}
+
 export interface ExamInterpretation {
   summary: string;
   level: 'Sobresaliente' | 'Alto' | 'Adecuado' | 'En Desarrollo' | 'Bajo';
@@ -168,6 +197,7 @@ export interface ExamInterpretation {
   sincerity_score?: number;
   sincerity_alert?: boolean;
   red_flags?: string[];
+  proctoring?: ExamProctoringRecord;
 }
 
 export interface ExamAttempt {
